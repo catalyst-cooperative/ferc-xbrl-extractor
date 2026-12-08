@@ -20,6 +20,10 @@ Bug Fixes
   tens of thousands of repeated lines. See :pr:`472`.
 * The SQLite connection used to write extracted data is now closed when writing
   finishes. See :pr:`472`.
+* Output columns now have the same order on every run, following the taxonomy. See
+  :pr:`472`.
+* Output columns, including empty ones, now always have their declared types rather
+  than types that depended on the data under pandas 3. See :pr:`472`.
 * The CI test matrix now runs each of its Python versions, rather than 3.14 for all.
   See :pr:`472`.
 
