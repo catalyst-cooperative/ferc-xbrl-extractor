@@ -1,6 +1,12 @@
 """Abstract away interface to Arelle XBRL Library."""
 
+from __future__ import annotations
+
+import logging
+import shutil
+import tempfile
 import time
+from collections import Counter
 from pathlib import Path
 from typing import Any, BinaryIO, Literal, cast
 
@@ -11,6 +17,61 @@ from arelle.ModelDtsObject import ModelConcept
 from arelle.ModelObject import ModelObject
 from arelle.ViewFileRelationshipSet import ViewRelationshipSet
 from pydantic import BaseModel
+
+from ferc_xbrl_extractor.helpers import get_logger
+
+
+class TaxonomyLoadError(RuntimeError):
+    """Raised when Arelle can't retrieve every document a taxonomy references."""
+
+
+class _LogCollector(logging.Handler):
+    """Hold the messages Arelle logs during a load so they can be summarized."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.records: list[logging.LogRecord] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.records.append(record)
+
+    def summarize(self) -> None:
+        """Log one line per Arelle message code, with every message at DEBUG."""
+        logger = get_logger(__name__)
+        counts: Counter[tuple[int, str]] = Counter()
+        examples: dict[tuple[int, str], str] = {}
+        for record in self.records:
+            message = record.getMessage()
+            logger.debug(message)
+            if record.levelno >= logging.WARNING:
+                key = (record.levelno, getattr(record, "messageCode", ""))
+                counts[key] += 1
+                examples.setdefault(key, message)
+        for (level, code), count in counts.items():
+            logger.log(
+                level,
+                f"Arelle reported {code!r} {count} time(s), "
+                f"first: {examples[level, code]}",
+            )
+
+
+def _seed_web_cache(builtin_dir: str, cache_dir: str) -> None:
+    """Copy the standard schemas bundled with Arelle into its web cache.
+
+    Arelle only reads its bundled copies in offline mode, and otherwise downloads
+    them from ``www.xbrl.org`` and friends. We can't work offline, since FERC
+    taxonomies also reference documents which aren't bundled.
+    """
+    for source in Path(builtin_dir).rglob("*"):
+        target = Path(cache_dir) / source.relative_to(builtin_dir)
+        if not source.is_file() or target.exists():
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        # Copy then rename, so concurrent processes never see a partial file
+        with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as temp:
+            pass
+        shutil.copyfile(source, temp.name)
+        Path(temp.name).replace(target)
 
 
 def _taxonomy_view(
@@ -44,33 +105,61 @@ def _taxonomy_view(
             at the taxonomy entry point.
         max_retries: Maximum number of load attempts before giving up and
             re-raising the last ``FileExistsError``.
+
+    Raises:
+        TaxonomyLoadError: If a remote document referenced by the taxonomy can't
+            be loaded. Arelle would otherwise carry on with a partial taxonomy.
     """
     if max_retries < 1:
         raise ValueError(f"max_retries must be at least 1, got {max_retries}")
 
     cntlr = Cntlr.Cntlr()
-    cntlr.startLogging(logFileName="logToPrint")
+    log_collector = _LogCollector()
+    # Don't let Arelle's messages propagate: a broken load can emit tens of
+    # thousands of them, so we summarize them ourselves instead.
+    cntlr.startLogging(logHandler=log_collector, logPropagate=False)
     # Arelle types `logger` as `Logger | None` since it's unset until `startLogging()`
     # runs -- which we just did, so it's populated from here on.
     assert cntlr.logger is not None
+    _seed_web_cache(cntlr.webCache.builtInCacheDir, cntlr.webCache.cacheDir)
+    # Published taxonomy documents don't change, so never re-check cached copies.
+    cntlr.webCache.maxAgeSeconds = float("inf")
     model_manager = ModelManager.initialize(cntlr)
     taxonomy: ModelXbrl.ModelXbrl | None = None
-    for try_count in range(max_retries):
-        try:
-            cntlr.logger.debug(f"Try #{try_count}: {taxonomy_source=}")
-            taxonomy = ModelXbrl.load(model_manager, taxonomy_source)
-            break
-        except FileExistsError:
-            if (try_count + 1) == max_retries:
-                raise
-            backoff = 2 ** (try_count + 1)
-            cntlr.logger.warning(f"Failed try #{try_count}, retrying in {backoff}s")
-            time.sleep(backoff)
+    try:
+        for try_count in range(max_retries):
+            try:
+                cntlr.logger.debug(f"Try #{try_count}: {taxonomy_source=}")
+                taxonomy = ModelXbrl.load(model_manager, taxonomy_source)
+                break
+            except FileExistsError:
+                if (try_count + 1) == max_retries:
+                    raise
+                backoff = 2 ** (try_count + 1)
+                cntlr.logger.warning(f"Failed try #{try_count}, retrying in {backoff}s")
+                time.sleep(backoff)
+    finally:
+        # The "arelle" logger is global, so handlers pile up unless removed.
+        cntlr.logger.removeHandler(log_collector)
+        log_collector.summarize()
 
     # The loop above always either assigns `taxonomy` and breaks, or raises on its
     # final iteration -- the guard above guarantees at least one iteration -- but a
     # static checker can't derive that from `range(max_retries)` alone.
     assert taxonomy is not None
+    # Broken files inside a taxonomy archive have been published before and are
+    # tolerated (and logged above), but a failed download is not.
+    missing = sorted(
+        url
+        for url, blocked in taxonomy.urlUnloadableDocs.items()
+        if blocked and url.startswith(("http://", "https://"))
+    )
+    if missing:
+        raise TaxonomyLoadError(
+            "Arelle could not load documents referenced by the taxonomy, check "
+            f"your network connection and try again: {', '.join(missing)}"
+        )
+
     view = ViewRelationshipSet(taxonomy, "taxonomy.json", "roles", None, None, None)
     view.view(XbrlConst.parentChild, None, None, None)
 

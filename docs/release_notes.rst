@@ -2,6 +2,23 @@
 Release Notes
 =======================================================================================
 
+.. _release-v1-11-3:
+
+---------------------------------------------------------------------------------------
+1.11.3 (Unreleased)
+---------------------------------------------------------------------------------------
+
+Bug Fixes
+^^^^^^^^^
+
+* Taxonomy loading now raises ``TaxonomyLoadError`` when a referenced document can't
+  be downloaded, instead of failing later with a confusing validation error.
+* The standard schemas bundled with Arelle are no longer downloaded, so that slow or
+  unreachable servers are less likely to break an extraction.
+* Arelle's log messages are now summarized by type, to avoid flooding the logs with
+  tens of thousands of repeated lines.
+* The CI test matrix now runs each of its Python versions, rather than 3.14 for all.
+
 .. _release-v1-11-2:
 
 ---------------------------------------------------------------------------------------

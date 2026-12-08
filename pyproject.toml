@@ -119,16 +119,17 @@ packages = ["src/ferc_xbrl_extractor"]
 description = "Default environment with all development dependencies"
 features = ["dev", "docs", "tests", "types"]
 # Delegate venv creation and package installation to uv rather than pip/virtualenv.
-# Hatch still resolves *which* interpreter to hand uv (see the `python` pin below),
-# but once resolved, this makes uv do the actual venv creation and installs, and lets
-# HATCH_PYTHON (set to a `uv python find` path in CI) bypass Hatch's own PATH
-# discovery entirely -- see AGENTS.md and .github/workflows/*.yml.
+# Hatch still resolves *which* interpreter to hand uv, based on the `python` pin
+# below, which takes precedence over HATCH_PYTHON -- see AGENTS.md.
 installer = "uv"
 python = "3.14"
 
 [tool.hatch.envs.test]
 description = "Run tests with pytest and collect test coverage"
 features = ["tests"]
+# The inherited `python` pin takes precedence over HATCH_PYTHON, which would run every
+# job in the CI test matrix on the same version. Drop the pin there.
+overrides.env.CI.python = ""
 
 [tool.hatch.envs.test.scripts]
 coverage-erase = "coverage erase"
@@ -190,7 +191,9 @@ build = ["clean", "check", "sphinx-build -W -b html docs docs/_build/html"]
 
 [tool.ruff]
 # Configurations that apply to both the `format` and `lint` subcommands.
-target-version = "py314"
+# Must match the lowest version in `requires-python`, or ruff will "fix" code into
+# syntax which older versions can't run.
+target-version = "py311"
 line-length = 88
 indent-width = 4
 extend-exclude = ["src/ferc_xbrl_extractor/_version.py"]
