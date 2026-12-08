@@ -320,6 +320,8 @@ filterwarnings = [
     "ignore:Creating a LegacyVersion:DeprecationWarning:pkg_resources[.*]",
     "ignore:The `update_forward_refs` method is deprecated:pydantic.PydanticDeprecatedSince20:pydantic.main",
     "ignore:datetime.datetime.utcfromtimestamp\\(\\) is deprecated:DeprecationWarning:dateutil.tz",
+    # Raised once per table on Python 3.15, still unfixed in frictionless 5.21
+    "ignore:os.path.commonprefix\\(\\) is deprecated:DeprecationWarning:frictionless",
 ]
 
 addopts = ["--verbose"]

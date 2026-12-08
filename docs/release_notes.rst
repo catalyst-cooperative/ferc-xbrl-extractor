@@ -18,6 +18,8 @@ Bug Fixes
   unreachable servers are less likely to break an extraction. See :pr:`472`.
 * Arelle's log messages are now summarized by type, to avoid flooding the logs with
   tens of thousands of repeated lines. See :pr:`472`.
+* The SQLite connection used to write extracted data is now closed when writing
+  finishes. See :pr:`472`.
 * The CI test matrix now runs each of its Python versions, rather than 3.14 for all.
   See :pr:`472`.
 

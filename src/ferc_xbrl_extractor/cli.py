@@ -123,14 +123,18 @@ def load_extracted(
 ) -> None:
     """Write extracted data to SQLite/Duckdb databases."""
     engine = create_engine(sqlite_uri)
-    for table_name, data in extracted.table_data.items():
-        # Loop through tables and write to database
-        if not data.empty:
-            write_to_sqlite(engine, table_name, data)
+    try:
+        for table_name, data in extracted.table_data.items():
+            # Loop through tables and write to database
+            if not data.empty:
+                write_to_sqlite(engine, table_name, data)
 
-            # Write to duckdb if passed a path to duckdb
-            if duckdb_path is not None:
-                write_to_duckdb(duckdb_path, table_name, data)
+                # Write to duckdb if passed a path to duckdb
+                if duckdb_path is not None:
+                    write_to_duckdb(duckdb_path, table_name, data)
+    finally:
+        # Otherwise pooled connections are only closed when garbage collected
+        engine.dispose()
 
 
 def run_main(
