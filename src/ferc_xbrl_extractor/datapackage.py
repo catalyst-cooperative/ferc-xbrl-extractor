@@ -179,7 +179,10 @@ def _get_fields_from_concepts(
         columns: List of fields in table.
     """
     # There are occasionally duplicate concepts in a tree, which are only used for
-    # rendering a form. Dicts remove them while keeping a repeatable order, unlike sets.
+    # rendering a form. Dicts with None values serve as ordered sets to remove them:
+    # dicts preserve insertion order, so columns follow the taxonomy, which mirrors the
+    # layout of the FERC form and keeps related values (e.g. parts and their total)
+    # together. A set's order changes between runs, and sorting would scatter them.
     axes: dict[Field, None] = {}
     columns: dict[Field, None] = {}
 
