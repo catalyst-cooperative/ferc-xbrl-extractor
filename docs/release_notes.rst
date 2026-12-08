@@ -11,8 +11,8 @@ Release Notes
 Bug Fixes
 ^^^^^^^^^
 
-* Taxonomy loading now raises ``TaxonomyLoadError`` when a referenced document can't
-  be downloaded, instead of failing later with a confusing validation error.
+* Taxonomy loading now raises ``TaxonomyLoadError`` when any local or remote document
+  can't be read, instead of silently omitting tables or failing later.
   See :pr:`472`.
 * The standard schemas bundled with Arelle are no longer downloaded, so that slow or
   unreachable servers are less likely to break an extraction. See :pr:`472`.

@@ -74,15 +74,36 @@ def test_taxonomy_view_raises_on_missing_remote_document(offline_cntlr, tmp_path
         arelle_interface._taxonomy_view(_write_schema(tmp_path, url))
 
 
-def test_taxonomy_view_tolerates_broken_local_document(offline_cntlr, tmp_path, caplog):
-    """A broken file shipped alongside the taxonomy is logged once, not raised."""
-    (tmp_path / "broken.xsd").write_text("<html><br></html>")
-    entry_point = _write_schema(tmp_path, "broken.xsd")
+@pytest.mark.parametrize(
+    "content",
+    [
+        pytest.param(None, id="missing"),
+        pytest.param("", id="empty"),
+        pytest.param("<html><br></html>", id="malformed"),
+        pytest.param("<html><body>Request Rejected</body></html>", id="html"),
+        pytest.param('\n<?xml version="1.0"?><schema/>', id="late-declaration"),
+    ],
+)
+def test_taxonomy_view_raises_on_unreadable_local_document(
+    offline_cntlr, tmp_path, content
+):
+    """A file shipped with the taxonomy which can't be read is also an error."""
+    if content is not None:
+        (tmp_path / "ref.xsd").write_text(content)
+    with pytest.raises(arelle_interface.TaxonomyLoadError, match="ref.xsd"):
+        arelle_interface._taxonomy_view(_write_schema(tmp_path, "ref.xsd"))
+
+
+def test_taxonomy_view_summarizes_logs(offline_cntlr, tmp_path, caplog):
+    """Arelle's messages are logged once each, and handlers don't accumulate."""
+    (tmp_path / "ref.xsd").write_text("<html><br></html>")
+    entry_point = _write_schema(tmp_path, "ref.xsd")
     handlers = list(logging.getLogger("arelle").handlers)
 
-    arelle_interface._taxonomy_view(entry_point)
-    caplog.clear()
-    arelle_interface._taxonomy_view(entry_point)
+    for _ in range(2):
+        caplog.clear()
+        with pytest.raises(arelle_interface.TaxonomyLoadError):
+            arelle_interface._taxonomy_view(entry_point)
 
     assert caplog.text.count("xmlSchema:syntax") == 1
     assert logging.getLogger("arelle").handlers == handlers

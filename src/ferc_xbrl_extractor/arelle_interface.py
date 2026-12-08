@@ -13,6 +13,7 @@ from typing import Any, BinaryIO, Literal, cast
 import pydantic
 import stringcase
 from arelle import Cntlr, FileSource, ModelManager, ModelXbrl, XbrlConst
+from arelle.ModelDocumentType import ModelDocumentType
 from arelle.ModelDtsObject import ModelConcept
 from arelle.ModelObject import ModelObject
 from arelle.ViewFileRelationshipSet import ViewRelationshipSet
@@ -22,7 +23,18 @@ from ferc_xbrl_extractor.helpers import get_logger
 
 
 class TaxonomyLoadError(RuntimeError):
-    """Raised when Arelle can't retrieve every document a taxonomy references."""
+    """Raised when Arelle can't read every document in a taxonomy."""
+
+
+# Arelle message codes which mean a document was skipped or only partly parsed
+_UNREADABLE_CODES = frozenset(
+    {
+        "FileNotLoadable",
+        "IOerror",
+        "xmlSchema:syntax",
+        "xmlSyntax:xmlDeclarationError",
+    }
+)
 
 
 class _LogCollector(logging.Handler):
@@ -74,6 +86,36 @@ def _seed_web_cache(builtin_dir: str, cache_dir: str) -> None:
         Path(temp.name).replace(target)
 
 
+def _check_complete(
+    taxonomy: ModelXbrl.ModelXbrl, records: list[logging.LogRecord]
+) -> None:
+    """Raise TaxonomyLoadError if Arelle couldn't read part of a taxonomy.
+
+    Arelle has no single indication of this. Some documents are listed as unloadable,
+    others are kept as "unknown XML" (e.g. an HTML error page saved in place of a
+    schema), and for some there's only an error code.
+    """
+    unreadable = {url for url, blocked in taxonomy.urlUnloadableDocs.items() if blocked}
+    unreadable |= {
+        url
+        for url, document in taxonomy.urlDocs.items()
+        if document.type == ModelDocumentType.UnknownXML
+    }
+    # `errors` belongs to this load alone, unlike the records from the global logger
+    codes = _UNREADABLE_CODES.intersection(map(str, taxonomy.errors))
+    if not unreadable and not codes:
+        return
+    details = sorted(unreadable) + [
+        record.getMessage()
+        for record in records
+        if getattr(record, "messageCode", None) in codes
+    ]
+    raise TaxonomyLoadError(
+        "Arelle could not read every document in the taxonomy:\n"
+        + "\n".join(details[:10])
+    )
+
+
 def _taxonomy_view(
     taxonomy_source: str | FileSource.FileSource, max_retries: int = 7
 ) -> tuple[ModelXbrl.ModelXbrl, ViewRelationshipSet]:
@@ -107,8 +149,8 @@ def _taxonomy_view(
             re-raising the last ``FileExistsError``.
 
     Raises:
-        TaxonomyLoadError: If a remote document referenced by the taxonomy can't
-            be loaded. Arelle would otherwise carry on with a partial taxonomy.
+        TaxonomyLoadError: If any document in the taxonomy, local or remote, can't
+            be read. Arelle would otherwise carry on with a partial taxonomy.
     """
     if max_retries < 1:
         raise ValueError(f"max_retries must be at least 1, got {max_retries}")
@@ -147,18 +189,7 @@ def _taxonomy_view(
     # final iteration -- the guard above guarantees at least one iteration -- but a
     # static checker can't derive that from `range(max_retries)` alone.
     assert taxonomy is not None
-    # Broken files inside a taxonomy archive have been published before and are
-    # tolerated (and logged above), but a failed download is not.
-    missing = sorted(
-        url
-        for url, blocked in taxonomy.urlUnloadableDocs.items()
-        if blocked and url.startswith(("http://", "https://"))
-    )
-    if missing:
-        raise TaxonomyLoadError(
-            "Arelle could not load documents referenced by the taxonomy, check "
-            f"your network connection and try again: {', '.join(missing)}"
-        )
+    _check_complete(taxonomy, log_collector.records)
 
     view = ViewRelationshipSet(taxonomy, "taxonomy.json", "roles", None, None, None)
     view.view(XbrlConst.parentChild, None, None, None)
