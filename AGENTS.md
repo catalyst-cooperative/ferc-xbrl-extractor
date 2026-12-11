@@ -48,7 +48,7 @@ will use most:
     files.
 - `hatch run lint:format` -- reformat code and auto-fix lint issues with `ruff`.
 - `hatch run types:check` -- type check with `pyrefly` (separate, non-detached env
-    from `lint`; see "Gotchas" below).
+    from `lint`; see "Gotchas" below). Warnings fail the check, like errors.
 - `hatch run types:coverage-check` -- enforce the 95% type-coverage floor on `src/`.
     `types:coverage-report` prints the same metric as a human-readable per-module
     table instead of raw JSON.
@@ -127,9 +127,9 @@ change complete, and `hatch run lint:format` if it touched Python code.
 ## Commit / PR instructions
 
 - Before committing, run `hatch run lint:check` and `hatch run test:all`; CI
-    (`.github/workflows/pytest.yml`) runs the same checks (across Python 3.11-3.14 for
-    tests) and will fail the PR otherwise. (`hatch run types:check` is not currently
-    part of CI -- see "Code style" above.)
+    (`.github/workflows/pytest.yml`) runs the same checks (across Python 3.11-3.15 for
+    tests) and will fail the PR otherwise. CI's `lint` job also runs `types:check` and
+    `types:coverage-check`.
 - `.github/workflows/docs.yml` builds and, on `main`, deploys the documentation;
     `.github/workflows/release.yml` builds and publishes to PyPI on `v*` tags pushed
     to `main`, and refuses to run unless the tag points at the current head of
@@ -145,18 +145,16 @@ change complete, and `hatch run lint:format` if it touched Python code.
 
 ## Gotchas
 
-- Hatch environments use `installer = "uv"` and pin `python = "3.14"`, but Hatch still
+- Hatch environments use `installer = "uv"` and pin `python = "3.14"`, but Hatch
     resolves *which* concrete interpreter satisfies that pin itself, by searching
     `PATH` (or falling back to its own separate, uv-independent Python distribution
-    manager) -- it does not consult `[tool.uv]`'s `python-preference`. If you have
-    multiple 3.14.x installs around (Homebrew, uv-managed, etc.), Hatch can silently
-    pick a stale one. To force it to use a specific uv-managed interpreter, set the
-    `HATCH_PYTHON` environment variable to that interpreter's path, e.g.
-    `HATCH_PYTHON="$(uv python find 3.14)" hatch run test:all` -- this is what CI does
-    in `.github/workflows/*.yml`, and is worth doing locally too after upgrading the
-    Python version via `uv python install`/`uv python pin`. Follow with
-    `hatch env prune` to drop any environments already built against the old
-    interpreter.
+    manager) -- it does not consult `[tool.uv]`'s `python-preference`, and it ignores
+    the `HATCH_PYTHON` environment variable for pinned environments. After upgrading
+    Python, run `hatch env prune` to drop environments built with the old interpreter.
+- The `test` env drops that pin when `CI` is set, so that `HATCH_PYTHON` can select
+    the version for each job in the test matrix. To test another version locally, run
+    `hatch env remove test`, then
+    `CI=true HATCH_PYTHON="$(uv python find 3.11)" hatch run test:all`.
 - `hatch run lint:*` is `detached = true` (no runtime deps installed), so `ruff`
     works there but `pyrefly` can't -- it needs pandas/pydantic/duckdb/etc. installed
     to resolve imports, hence its own non-detached `[tool.hatch.envs.types]` env.

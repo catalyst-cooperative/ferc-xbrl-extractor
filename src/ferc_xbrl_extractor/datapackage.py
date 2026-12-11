@@ -1,8 +1,11 @@
 """Define structures for creating a datapackage descriptor."""
 
+from __future__ import annotations
+
 import logging
 import re
 from collections.abc import Callable
+from functools import cached_property
 from typing import Any, Literal
 
 import pandas as pd
@@ -175,30 +178,35 @@ def _get_fields_from_concepts(
         axes: Axes in table (become part of primary key).
         columns: List of fields in table.
     """
-    # These are sets to guarantee no duplicates
-    # There are occasionally duplicate concepts in a tree, which are only used for rendering a form
-    axes = set()
-    columns = set()
+    # There are occasionally duplicate concepts in a tree, which are only used for
+    # rendering a form. Dicts with None values serve as ordered sets to remove them:
+    # dicts preserve insertion order, so columns follow the taxonomy, which mirrors the
+    # layout of the FERC form and keeps related values (e.g. parts and their total)
+    # together. A set's order changes between runs, and sorting would scatter them.
+    axes: dict[Field, None] = {}
+    columns: dict[Field, None] = {}
 
     # Loop through all child concepts of root concept
     for item in concept.child_concepts:
         # If the concept ends with 'Axis' it represents an XBRL Axis
         # Axes all become part of the table's primary key
         if item.name.endswith("Axis"):
-            axes.add(Field.from_concept(item))
+            axes[Field.from_concept(item)] = None
 
         # If child concept has children of it's own recursively traverse subtree
         elif len(item.child_concepts) > 0:
             subtree_axes, subtree_columns = _get_fields_from_concepts(item, period_type)
-            axes.update(subtree_axes)
-            columns.update(subtree_columns)
+            axes.update(dict.fromkeys(subtree_axes))
+            columns.update(dict.fromkeys(subtree_columns))
 
         # Add any columns with desired period_type
         else:
             if item.period_type == period_type:
-                columns.add(Field.from_concept(item))
+                columns[Field.from_concept(item)] = None
 
-    return list(axes), list(columns)
+    # Axes are sorted because they form the primary key, which has to match between
+    # taxonomy versions. Other columns follow the order of the taxonomy.
+    return sorted(axes, key=lambda axis: axis.name), list(columns)
 
 
 def _lowercase_words(name: str) -> str:
@@ -415,6 +423,20 @@ class FactTable:
         ]
         self.instant: bool = period_type == "instant"
 
+    @cached_property
+    def _dtypes(self) -> dict[str, str]:
+        return {name: FIELD_TO_PANDAS[dtype] for name, dtype in self.columns.items()}
+
+    @cached_property
+    def _empty_dataframe(self) -> pd.DataFrame:
+        # Untyped (object) columns would override the types of other filings' data
+        # when concatenated with it.
+        return (
+            pd.DataFrame(columns=list(self.columns))
+            .astype(self._dtypes)
+            .set_index(self.schema.primary_key)
+        )
+
     def construct_dataframe(self, instance: Instance) -> pd.DataFrame:
         """Construct dataframe from a parsed XBRL instance.
 
@@ -427,9 +449,7 @@ class FactTable:
         instance.used_fact_ids |= {f.f_id() for f in raw_facts}
 
         if not raw_facts:
-            return pd.DataFrame(columns=list(self.columns.keys())).set_index(
-                self.schema.primary_key
-            )
+            return self._empty_dataframe.copy()
 
         fact_index = ["c_id", "name"]
         facts = (
@@ -465,9 +485,7 @@ class FactTable:
 
         return (
             contexts.join(facts)
-            .astype(
-                {name: FIELD_TO_PANDAS[dtype] for name, dtype in self.columns.items()}
-            )
+            .astype(self._dtypes)
             .set_index(self.schema.primary_key)
             .dropna(how="all")
         )

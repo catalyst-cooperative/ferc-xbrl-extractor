@@ -2,6 +2,31 @@
 Release Notes
 =======================================================================================
 
+.. _release-v1-11-3:
+
+---------------------------------------------------------------------------------------
+1.11.3 (Unreleased)
+---------------------------------------------------------------------------------------
+
+Bug Fixes
+^^^^^^^^^
+
+* Taxonomy loading now raises ``TaxonomyLoadError`` when any local or remote document
+  can't be read, instead of silently omitting tables or failing later.
+  See :pr:`472`.
+* The standard schemas bundled with Arelle are no longer downloaded, so that slow or
+  unreachable servers are less likely to break an extraction. See :pr:`472`.
+* Arelle's log messages are now summarized by type, to avoid flooding the logs with
+  tens of thousands of repeated lines. See :pr:`472`.
+* The SQLite connection used to write extracted data is now closed when writing
+  finishes. See :pr:`472`.
+* Output columns now have the same order on every run, following the taxonomy. See
+  :pr:`472`.
+* Output columns, including empty ones, now always have their declared types rather
+  than types that depended on the data under pandas 3. See :pr:`472`.
+* The CI test matrix now runs each of its Python versions, rather than 3.14 for all.
+  See :pr:`472`.
+
 .. _release-v1-11-2:
 
 ---------------------------------------------------------------------------------------

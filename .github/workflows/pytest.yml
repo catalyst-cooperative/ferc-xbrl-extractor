@@ -26,12 +26,20 @@ jobs:
         run: uv tool install hatch
       # uv manages its own Python distributions rather than relying on the runner's
       # preinstalled ones (see [tool.uv] in pyproject.toml), so replaces
-      # actions/setup-python. HATCH_PYTHON points Hatch straight at that interpreter,
-      # skipping its own PATH-based discovery.
+      # actions/setup-python. HATCH_PYTHON picks the interpreter for the test env,
+      # which drops its version pin in CI (see [tool.hatch.envs.test]).
       - name: Install Python ${{ matrix.python-version }} via uv
         run: |
           uv python install ${{ matrix.python-version }}
           echo "HATCH_PYTHON=$(uv python find ${{ matrix.python-version }})" >> "$GITHUB_ENV"
+      # Arelle downloads the documents that FERC taxonomies reference into this
+      # directory. Reusing it keeps tests from depending on those servers being up.
+      - name: Cache Arelle downloads
+        uses: actions/cache@v6
+        with:
+          path: ~/.config/arelle/cache
+          key: arelle-${{ hashFiles('tests/integration/data/*taxonomies.zip') }}
+          restore-keys: arelle-
       - name: Log environment details
         run: |
           uv --version

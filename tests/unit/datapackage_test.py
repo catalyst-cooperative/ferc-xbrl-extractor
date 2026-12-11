@@ -293,3 +293,73 @@ def test_construct_dataframe_with_no_matching_facts():
 
     assert df.empty
     assert df.index.names == ["date"]
+
+
+def _concept(name: str, children: list | None = None) -> dict:
+    return {
+        "name": name,
+        "standard_label": "label",
+        "documentation": "documentation",
+        "type": {"name": "type", "base": "string"},
+        "period_type": "duration",
+        "child_concepts": children or [],
+    }
+
+
+def test_schema_column_order_is_repeatable():
+    """Columns follow the taxonomy and axes are sorted, whatever the hash seed.
+
+    Columns used to be collected in sets, so their order changed between runs.
+    """
+    names = [f"column_{i}" for i in range(20)]
+    tree = _concept(
+        "root",
+        [_concept("ZuluAxis"), _concept("AlphaAxis")]
+        + [_concept(name) for name in names[:10]]
+        # A nested subtree, which repeats an earlier column
+        + [_concept("subtree", [_concept(name) for name in [names[0], *names[10:]]])],
+    )
+    role = LinkRole.model_validate(
+        {
+            "role": "https://example.com",
+            "definition": "001 - Schedule - Example",
+            "concepts": tree,
+        }
+    )
+
+    schema = Schema.from_concept_tree(role.concepts, "duration")
+
+    columns = [field.name for field in schema.fields]
+    assert schema.primary_key[-2:] == ["alpha_axis", "zulu_axis"]
+    assert columns[len(schema.primary_key) :] == names
+
+
+def test_concat_with_empty_dataframe_keeps_types():
+    """A filing without data for a table doesn't change the table's column types."""
+    schema = Schema(
+        primary_key=["date"],
+        fields=[
+            Field(name="date", title="Date", type="date", description="Date"),
+            Field(name="count", title="Count", type="integer", description="Count"),
+        ],
+    )
+    fact_table = FactTable(schema, "instant")
+    instance = Instance(
+        contexts={},
+        instant_facts={"count": []},
+        duration_facts={
+            "report_date": [Fact(name="report_date", c_id="c", value="2022-01-01")]
+        },
+        filing_name="filing",
+        publication_time=datetime.datetime(2022, 1, 1),
+        taxonomy_version="2022-01-01",
+    )
+    filled = pd.DataFrame(
+        {"date": pd.array(["2022-01-01"], dtype="string"), "count": [5]}
+    ).astype({"count": "Int64"})
+
+    combined = pd.concat(
+        [fact_table.construct_dataframe(instance), filled.set_index("date")]
+    )
+
+    assert combined["count"].dtype == "Int64"
