@@ -125,3 +125,46 @@ def test_seed_web_cache(tmp_path):
     assert (cache / "http" / "new.xsd").read_text() == "bundled"
     assert (cache / "http" / "old.xsd").read_text() == "cached"
     assert len(list((cache / "http").iterdir())) == 2
+
+
+def test_taxonomy_view_removes_log_handler_if_setup_fails(offline_cntlr, mocker):
+    """A failure before loading starts doesn't leave a handler on the global logger."""
+    mocker.patch.object(arelle_interface, "_seed_web_cache", side_effect=OSError)
+    handlers = list(logging.getLogger("arelle").handlers)
+
+    with pytest.raises(OSError):
+        arelle_interface._taxonomy_view("unused.xsd")
+
+    assert logging.getLogger("arelle").handlers == handlers
+
+
+def test_seed_web_cache_removes_temp_file_on_failure(tmp_path, mocker):
+    """A failed copy doesn't leave a stray file in the cache."""
+    builtin, cache = tmp_path / "builtin", tmp_path / "cache"
+    builtin.mkdir()
+    (builtin / "new.xsd").write_text("bundled")
+    mocker.patch.object(arelle_interface.shutil, "copyfile", side_effect=OSError)
+
+    with pytest.raises(OSError):
+        arelle_interface._seed_web_cache(str(builtin), str(cache))
+
+    assert not list(cache.iterdir())
+
+
+def test_check_complete_error_message(mocker):
+    """The error names the codes, counts omitted lines, and says how to recover."""
+    taxonomy = mocker.MagicMock(
+        urlUnloadableDocs={f"{i:02}.xsd": True for i in range(12)},
+        urlDocs={},
+        errors=["IOerror"],
+    )
+
+    with pytest.raises(arelle_interface.TaxonomyLoadError) as error:
+        arelle_interface._check_complete(taxonomy, [], "/path/to/cache")
+
+    message = str(error.value)
+    assert "Error codes: IOerror" in message
+    assert "09.xsd" in message
+    assert "10.xsd" not in message
+    assert "and 2 more lines" in message
+    assert message.endswith("try again: /path/to/cache")

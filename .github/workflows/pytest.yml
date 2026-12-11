@@ -38,7 +38,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.config/arelle/cache
-          key: arelle-${{ matrix.python-version }}-${{ hashFiles('tests/integration/data/*taxonomies.zip') }}
+          key: arelle-${{ hashFiles('tests/integration/data/*taxonomies.zip') }}
           restore-keys: arelle-
       - name: Log environment details
         run: |

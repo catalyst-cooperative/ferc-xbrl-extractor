@@ -48,7 +48,7 @@ will use most:
     files.
 - `hatch run lint:format` -- reformat code and auto-fix lint issues with `ruff`.
 - `hatch run types:check` -- type check with `pyrefly` (separate, non-detached env
-    from `lint`; see "Gotchas" below).
+    from `lint`; see "Gotchas" below). Warnings fail the check, like errors.
 - `hatch run types:coverage-check` -- enforce the 95% type-coverage floor on `src/`.
     `types:coverage-report` prints the same metric as a human-readable per-module
     table instead of raw JSON.
@@ -128,8 +128,8 @@ change complete, and `hatch run lint:format` if it touched Python code.
 
 - Before committing, run `hatch run lint:check` and `hatch run test:all`; CI
     (`.github/workflows/pytest.yml`) runs the same checks (across Python 3.11-3.15 for
-    tests) and will fail the PR otherwise. (`hatch run types:check` is not currently
-    part of CI -- see "Code style" above.)
+    tests) and will fail the PR otherwise. CI's `lint` job also runs `types:check` and
+    `types:coverage-check`.
 - `.github/workflows/docs.yml` builds and, on `main`, deploys the documentation;
     `.github/workflows/release.yml` builds and publishes to PyPI on `v*` tags pushed
     to `main`, and refuses to run unless the tag points at the current head of

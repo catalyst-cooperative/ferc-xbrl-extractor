@@ -172,7 +172,8 @@ description = "Type check the code with pyrefly"
 features = ["tests", "types"]
 
 [tool.hatch.envs.types.scripts]
-check = "pyrefly check"
+# Fail on warnings too, so they get fixed rather than piling up
+check = "pyrefly check --min-severity warn"
 # Coverage is only measured (and the 95% floor enforced) against src/, not tests/:
 # pyrefly can't derive stable per-module names for the test suite (no importable
 # package layout the same way src/ has), so a project-wide run reports those files

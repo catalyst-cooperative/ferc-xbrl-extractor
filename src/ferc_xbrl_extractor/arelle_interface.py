@@ -15,7 +15,6 @@ import stringcase
 from arelle import Cntlr, FileSource, ModelManager, ModelXbrl, XbrlConst
 from arelle.ModelDocumentType import ModelDocumentType
 from arelle.ModelDtsObject import ModelConcept
-from arelle.ModelObject import ModelObject
 from arelle.ViewFileRelationshipSet import ViewRelationshipSet
 from pydantic import BaseModel
 
@@ -81,13 +80,19 @@ def _seed_web_cache(builtin_dir: str, cache_dir: str) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
         # Copy then rename, so concurrent processes never see a partial file
         with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as temp:
-            pass
-        shutil.copyfile(source, temp.name)
-        Path(temp.name).replace(target)
+            temp_path = Path(temp.name)
+        try:
+            shutil.copyfile(source, temp_path)
+            temp_path.replace(target)
+        finally:
+            # Only still there if the copy or rename failed
+            temp_path.unlink(missing_ok=True)
 
 
 def _check_complete(
-    taxonomy: ModelXbrl.ModelXbrl, records: list[logging.LogRecord]
+    taxonomy: ModelXbrl.ModelXbrl,
+    records: list[logging.LogRecord],
+    cache_dir: str,
 ) -> None:
     """Raise TaxonomyLoadError if Arelle couldn't read part of a taxonomy.
 
@@ -110,10 +115,18 @@ def _check_complete(
         for record in records
         if getattr(record, "messageCode", None) in codes
     ]
-    raise TaxonomyLoadError(
-        "Arelle could not read every document in the taxonomy:\n"
-        + "\n".join(details[:10])
+    message = ["Arelle could not read every document in the taxonomy:"]
+    if codes:
+        message.append(f"Error codes: {', '.join(sorted(codes))}")
+    message += details[:10]
+    if len(details) > 10:
+        message.append(f"... and {len(details) - 10} more lines")
+    # Arelle keeps empty or broken downloads, and doesn't always say which one failed
+    message.append(
+        "If this persists, a cached download may be corrupt. Delete the cache "
+        f"directory and try again: {cache_dir}"
     )
+    raise TaxonomyLoadError("\n".join(message))
 
 
 def _taxonomy_view(
@@ -163,12 +176,12 @@ def _taxonomy_view(
     # Arelle types `logger` as `Logger | None` since it's unset until `startLogging()`
     # runs -- which we just did, so it's populated from here on.
     assert cntlr.logger is not None
-    _seed_web_cache(cntlr.webCache.builtInCacheDir, cntlr.webCache.cacheDir)
-    # Published taxonomy documents don't change, so never re-check cached copies.
-    cntlr.webCache.maxAgeSeconds = float("inf")
-    model_manager = ModelManager.initialize(cntlr)
     taxonomy: ModelXbrl.ModelXbrl | None = None
     try:
+        _seed_web_cache(cntlr.webCache.builtInCacheDir, cntlr.webCache.cacheDir)
+        # Published taxonomy documents don't change, so never re-check cached copies.
+        cntlr.webCache.maxAgeSeconds = float("inf")
+        model_manager = ModelManager.initialize(cntlr)
         for try_count in range(max_retries):
             try:
                 cntlr.logger.debug(f"Try #{try_count}: {taxonomy_source=}")
@@ -189,7 +202,7 @@ def _taxonomy_view(
     # final iteration -- the guard above guarantees at least one iteration -- but a
     # static checker can't derive that from `range(max_retries)` alone.
     assert taxonomy is not None
-    _check_complete(taxonomy, log_collector.records)
+    _check_complete(taxonomy, log_collector.records, cntlr.webCache.cacheDir)
 
     view = ViewRelationshipSet(taxonomy, "taxonomy.json", "roles", None, None, None)
     view.view(XbrlConst.parentChild, None, None, None)
@@ -296,12 +309,8 @@ class Metadata(BaseModel):
             assert reference.role is not None
             reference_name = reference.modelXbrl.roleTypeDefinition(reference.role)
             # Several values can make up a single reference. Create a dictionary with these.
-            # iterchildren() is inherited from lxml's generic `_Element`, but Arelle
-            # registers its own element class, so children are actually `ModelObject`s
-            # with `localName`/`stringValue` attributes lxml's stubs don't know about.
             part_dict = {
-                cast(ModelObject, part).localName: cast(ModelObject, part).stringValue
-                for part in reference.iterchildren()
+                part.localName: part.stringValue for part in reference.iterchildren()
             }
 
             # There can also be several references with the same name, so store in list
