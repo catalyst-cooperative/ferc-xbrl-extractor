@@ -24,22 +24,13 @@ jobs:
           enable-cache: true
       - name: Install hatch
         run: uv tool install hatch
-      # uv manages its own Python distributions rather than relying on the runner's
-      # preinstalled ones (see [tool.uv] in pyproject.toml), so replaces
-      # actions/setup-python. HATCH_PYTHON points Hatch straight at that interpreter,
-      # skipping its own PATH-based discovery.
-      - name: Install Python ${{ matrix.python-version }} via uv
-        run: |
-          uv python install ${{ matrix.python-version }}
-          echo "HATCH_PYTHON=$(uv python find ${{ matrix.python-version }})" >> "$GITHUB_ENV"
       - name: Log environment details
         run: |
           uv --version
           hatch --version
-          python --version
-      - name: Run tests with coverage
+      - name: Run tests with coverage on Python ${{ matrix.python-version }}
         run: |
-          hatch run test:all
+          hatch run +py=${{ matrix.python-version }} test:all
       - name: Upload test coverage report to CodeCov
         # CODECOV_TOKEN here is the catalyst-cooperative org's shared "Global Upload
         # Token" (an organization-level secret, not a per-repo one -- see
@@ -63,10 +54,6 @@ jobs:
           enable-cache: true
       - name: Install hatch
         run: uv tool install hatch
-      - name: Install Python 3.14 via uv
-        run: |
-          uv python install 3.14
-          echo "HATCH_PYTHON=$(uv python find 3.14)" >> "$GITHUB_ENV"
       - name: Run linters
         run: |
           hatch run lint:check

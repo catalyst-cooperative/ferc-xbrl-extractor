@@ -36,15 +36,6 @@ jobs:
       - name: Install hatch
         run: uv tool install hatch
 
-      # uv manages its own Python distributions rather than relying on the runner's
-      # preinstalled ones (see [tool.uv] in pyproject.toml), so replaces
-      # actions/setup-python. HATCH_PYTHON points Hatch straight at that interpreter,
-      # skipping its own PATH-based discovery.
-      - name: Install Python 3.14 via uv
-        run: |
-          uv python install 3.14
-          echo "HATCH_PYTHON=$(uv python find 3.14)" >> "$GITHUB_ENV"
-
       - name: Build documentation with Sphinx
         run: hatch run docs:build
 

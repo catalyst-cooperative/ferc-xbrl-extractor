@@ -41,9 +41,12 @@ outside their environment, so agents use the same invocations CI does. See
 `[tool.hatch.envs.*]` in `pyproject.toml` for the full definitions; the ones agents
 will use most:
 
-- `hatch run test:all` -- erase old coverage, run unit and integration tests with
-    pytest, and report combined coverage.
-- `hatch run test:unit` / `hatch run test:integration` -- run just one suite.
+- `hatch run +py=3.14 test:all` -- erase old coverage, run unit and integration tests
+    with pytest, and report combined coverage, on Python 3.14. Without `+py=...`, the
+    `test` env runs the whole 3.11-3.15 matrix, which is slow; leave that to CI unless
+    asked.
+- `hatch run +py=3.14 test:unit` / `hatch run +py=3.14 test:integration` -- run just
+    one suite.
 - `hatch run lint:check` -- run `ruff check` and `ruff format --check`. Doesn't modify
     files.
 - `hatch run lint:format` -- reformat code and auto-fix lint issues with `ruff`.
@@ -58,7 +61,7 @@ will use most:
     `README.rst`.
 
 An agent should run `hatch run lint:check`, `hatch run types:check`,
-`hatch run types:coverage-check`, and `hatch run test:all` before considering a
+`hatch run types:coverage-check`, and `hatch run +py=3.14 test:all` before considering a
 change complete, and `hatch run lint:format` if it touched Python code.
 
 ## Code style
@@ -88,10 +91,12 @@ change complete, and `hatch run lint:format` if it touched Python code.
 - Tests live under `tests/`, split into `tests/unit/` (fast, no external
     dependencies) and `tests/integration/` (exercises the CLI entry point end to end
     against example filings under `examples/`).
-- Run the full suite with `hatch run test:all`. To iterate quickly on a single test
-    file or `-k` expression while debugging, `hatch run test:unit -- <args>` or a
-    direct `pytest` invocation inside the `test` env works too, but always confirm
-    with `hatch run test:all` before calling something done.
+- Run the full suite with `hatch run +py=3.14 test:all`. To iterate quickly on a single
+    test file or `-k` expression while debugging,
+    `hatch run +py=3.14 test:unit -- <args>` or a direct `pytest` invocation inside the
+    `test` env works too, but always confirm with `hatch run +py=3.14 test:all` before
+    calling something done. Only run other Python versions (`+py=3.11`, or the whole
+    matrix by omitting `+py`) when asked; CI covers the matrix.
 - New behavior needs a test. Bug fixes should add a regression test that fails
     without the fix.
 
@@ -129,8 +134,8 @@ change complete, and `hatch run lint:format` if it touched Python code.
 
 ## Commit / PR instructions
 
-- Before committing, run `hatch run lint:check` and `hatch run test:all`; CI
-    (`.github/workflows/pytest.yml`) runs the same checks (across Python 3.11-3.14 for
+- Before committing, run `hatch run lint:check` and `hatch run +py=3.14 test:all`; CI
+    (`.github/workflows/pytest.yml`) runs the same checks (across Python 3.11-3.15 for
     tests) and will fail the PR otherwise. (`hatch run types:check` is not currently
     part of CI -- see "Code style" above.)
 - `.github/workflows/docs.yml` builds and, on `main`, deploys the documentation;
@@ -148,18 +153,16 @@ change complete, and `hatch run lint:format` if it touched Python code.
 
 ## Gotchas
 
-- Hatch environments use `installer = "uv"` and pin `python = "3.14"`, but Hatch still
+- Hatch environments use `installer = "uv"` and pin `python = "3.14"`, but Hatch
     resolves *which* concrete interpreter satisfies that pin itself, by searching
     `PATH` (or falling back to its own separate, uv-independent Python distribution
-    manager) -- it does not consult `[tool.uv]`'s `python-preference`. If you have
-    multiple 3.14.x installs around (Homebrew, uv-managed, etc.), Hatch can silently
-    pick a stale one. To force it to use a specific uv-managed interpreter, set the
-    `HATCH_PYTHON` environment variable to that interpreter's path, e.g.
-    `HATCH_PYTHON="$(uv python find 3.14)" hatch run test:all` -- this is what CI does
-    in `.github/workflows/*.yml`, and is worth doing locally too after upgrading the
-    Python version via `uv python install`/`uv python pin`. Follow with
-    `hatch env prune` to drop any environments already built against the old
-    interpreter.
+    manager) -- it does not consult `[tool.uv]`'s `python-preference`, and a pinned
+    `python` takes precedence over `HATCH_PYTHON`. After upgrading
+    Python, run `hatch env prune` to drop environments built with the old interpreter.
+- The `test` env is a Hatch matrix over Python 3.11-3.15 that overrides the pin.
+    `hatch run test:all` runs every version; select one with
+    `hatch run +py=3.11 test:all`. CI does the same, one version per job. Always pass
+    `+py=...` for routine local runs.
 - `hatch run lint:*` is `detached = true` (no runtime deps installed), so `ruff`
     works there but `pyrefly` can't -- it needs pandas/pydantic/duckdb/etc. installed
     to resolve imports, hence its own non-detached `[tool.hatch.envs.types]` env.
