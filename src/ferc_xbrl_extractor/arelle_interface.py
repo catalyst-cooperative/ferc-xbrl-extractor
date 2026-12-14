@@ -1,5 +1,6 @@
 """Abstract away interface to Arelle XBRL Library."""
 
+import logging
 import time
 from pathlib import Path
 from typing import Any, BinaryIO, Literal, cast
@@ -7,10 +8,77 @@ from typing import Any, BinaryIO, Literal, cast
 import pydantic
 import stringcase
 from arelle import Cntlr, FileSource, ModelManager, ModelXbrl, XbrlConst
+from arelle.ModelDocumentType import ModelDocumentType
 from arelle.ModelDtsObject import ModelConcept
 from arelle.ModelObject import ModelObject
 from arelle.ViewFileRelationshipSet import ViewRelationshipSet
 from pydantic import BaseModel
+
+
+class TaxonomyLoadError(RuntimeError):
+    """Raised when Arelle can't read every document in a taxonomy."""
+
+
+# Arelle message codes which mean a document was skipped or only partly parsed
+_UNREADABLE_CODES = frozenset(
+    {
+        "FileNotLoadable",
+        "IOerror",
+        "xmlSchema:syntax",
+        "xmlSyntax:xmlDeclarationError",
+    }
+)
+
+
+class _LogCollector(logging.Handler):
+    """Hold the messages Arelle logs during a load."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.records: list[logging.LogRecord] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.records.append(record)
+
+
+def _check_complete(
+    taxonomy: ModelXbrl.ModelXbrl,
+    records: list[logging.LogRecord],
+    cache_dir: str,
+) -> None:
+    """Raise TaxonomyLoadError if Arelle couldn't read part of a taxonomy.
+
+    Arelle has no single indication of this. Some documents are listed as unloadable,
+    others are kept as "unknown XML" (e.g. an HTML error page saved in place of a
+    schema), and for some there's only an error code.
+    """
+    unreadable = {url for url, blocked in taxonomy.urlUnloadableDocs.items() if blocked}
+    unreadable |= {
+        url
+        for url, document in taxonomy.urlDocs.items()
+        if document.type == ModelDocumentType.UnknownXML
+    }
+    # `errors` belongs to this load alone, unlike the records from the global logger
+    codes = _UNREADABLE_CODES.intersection(map(str, taxonomy.errors))
+    if not unreadable and not codes:
+        return
+    details = sorted(unreadable) + [
+        record.getMessage()
+        for record in records
+        if getattr(record, "messageCode", None) in codes
+    ]
+    message = ["Arelle could not read every document in the taxonomy:"]
+    if codes:
+        message.append(f"Error codes: {', '.join(sorted(codes))}")
+    message += details[:10]
+    if len(details) > 10:
+        message.append(f"... and {len(details) - 10} more lines")
+    # Arelle keeps empty or broken downloads, and doesn't always say which one failed
+    message.append(
+        "If this persists, a cached download may be corrupt. Delete the cache "
+        f"directory and try again: {cache_dir}"
+    )
+    raise TaxonomyLoadError("\n".join(message))
 
 
 def _taxonomy_view(
@@ -44,6 +112,10 @@ def _taxonomy_view(
             at the taxonomy entry point.
         max_retries: Maximum number of load attempts before giving up and
             re-raising the last ``FileExistsError``.
+
+    Raises:
+        TaxonomyLoadError: If any document in the taxonomy, local or remote, can't
+            be read. Arelle would otherwise carry on with a partial taxonomy.
     """
     if max_retries < 1:
         raise ValueError(f"max_retries must be at least 1, got {max_retries}")
@@ -53,24 +125,33 @@ def _taxonomy_view(
     # Arelle types `logger` as `Logger | None` since it's unset until `startLogging()`
     # runs -- which we just did, so it's populated from here on.
     assert cntlr.logger is not None
-    model_manager = ModelManager.initialize(cntlr)
+    # Keep the messages from this load, for reporting which documents were unreadable
+    log_collector = _LogCollector()
+    cntlr.logger.addHandler(log_collector)
     taxonomy: ModelXbrl.ModelXbrl | None = None
-    for try_count in range(max_retries):
-        try:
-            cntlr.logger.debug(f"Try #{try_count}: {taxonomy_source=}")
-            taxonomy = ModelXbrl.load(model_manager, taxonomy_source)
-            break
-        except FileExistsError:
-            if (try_count + 1) == max_retries:
-                raise
-            backoff = 2 ** (try_count + 1)
-            cntlr.logger.warning(f"Failed try #{try_count}, retrying in {backoff}s")
-            time.sleep(backoff)
+    try:
+        model_manager = ModelManager.initialize(cntlr)
+        for try_count in range(max_retries):
+            try:
+                cntlr.logger.debug(f"Try #{try_count}: {taxonomy_source=}")
+                taxonomy = ModelXbrl.load(model_manager, taxonomy_source)
+                break
+            except FileExistsError:
+                if (try_count + 1) == max_retries:
+                    raise
+                backoff = 2 ** (try_count + 1)
+                cntlr.logger.warning(f"Failed try #{try_count}, retrying in {backoff}s")
+                time.sleep(backoff)
+    finally:
+        # The "arelle" logger is global, so handlers pile up unless removed.
+        cntlr.logger.removeHandler(log_collector)
 
     # The loop above always either assigns `taxonomy` and breaks, or raises on its
     # final iteration -- the guard above guarantees at least one iteration -- but a
     # static checker can't derive that from `range(max_retries)` alone.
     assert taxonomy is not None
+    _check_complete(taxonomy, log_collector.records, cntlr.webCache.cacheDir)
+
     view = ViewRelationshipSet(taxonomy, "taxonomy.json", "roles", None, None, None)
     view.view(XbrlConst.parentChild, None, None, None)
 

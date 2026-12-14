@@ -43,3 +43,68 @@ def test_taxonomy_view_retries_then_raises_after_max_retries(mocker):
 
     assert mock_load.call_count == 3
     mock_sleep.assert_has_calls([mocker.call(2), mocker.call(4)])
+
+
+@pytest.fixture
+def offline_cntlr(mocker, tmp_path):
+    """Make _taxonomy_view() use an offline Arelle controller with an empty cache."""
+    cntlr = arelle_interface.Cntlr.Cntlr(disable_persistent_config=True)
+    cntlr.webCache.cacheDir = str(tmp_path / "cache")
+    cntlr.webCache.workOffline = True
+    mocker.patch.object(arelle_interface.Cntlr, "Cntlr", return_value=cntlr)
+    return cntlr
+
+
+def _write_schema(tmp_path, location):
+    path = tmp_path / "entry.xsd"
+    path.write_text(
+        '<schema xmlns="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:a">'
+        f'<import namespace="urn:b" schemaLocation="{location}"/></schema>'
+    )
+    return str(path)
+
+
+def test_taxonomy_view_raises_on_missing_remote_document(offline_cntlr, tmp_path):
+    """A document that can't be downloaded is an error, not a partial taxonomy."""
+    url = "http://example.invalid/missing.xsd"
+    with pytest.raises(arelle_interface.TaxonomyLoadError, match=url):
+        arelle_interface._taxonomy_view(_write_schema(tmp_path, url))
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        pytest.param(None, id="missing"),
+        pytest.param("", id="empty"),
+        pytest.param("<html><br></html>", id="malformed"),
+        pytest.param("<html><body>Request Rejected</body></html>", id="html"),
+        pytest.param('\n<?xml version="1.0"?><schema/>', id="late-declaration"),
+    ],
+)
+def test_taxonomy_view_raises_on_unreadable_local_document(
+    offline_cntlr, tmp_path, content
+):
+    """A file shipped with the taxonomy which can't be read is also an error."""
+    if content is not None:
+        (tmp_path / "ref.xsd").write_text(content)
+    with pytest.raises(arelle_interface.TaxonomyLoadError, match="ref.xsd"):
+        arelle_interface._taxonomy_view(_write_schema(tmp_path, "ref.xsd"))
+
+
+def test_check_complete_error_message(mocker):
+    """The error names the codes, counts omitted lines, and says how to recover."""
+    taxonomy = mocker.MagicMock(
+        urlUnloadableDocs={f"{i:02}.xsd": True for i in range(12)},
+        urlDocs={},
+        errors=["IOerror"],
+    )
+
+    with pytest.raises(arelle_interface.TaxonomyLoadError) as error:
+        arelle_interface._check_complete(taxonomy, [], "/path/to/cache")
+
+    message = str(error.value)
+    assert "Error codes: IOerror" in message
+    assert "09.xsd" in message
+    assert "10.xsd" not in message
+    assert "and 2 more lines" in message
+    assert message.endswith("try again: /path/to/cache")
