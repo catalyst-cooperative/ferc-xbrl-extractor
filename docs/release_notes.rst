@@ -14,6 +14,8 @@ Bug Fixes
 * Taxonomy loading now raises ``TaxonomyLoadError`` when any local or remote document
   can't be read, instead of silently omitting tables or failing later. See
   :issue:`476`.
+* Output columns now have the same order and dtype on every run, with column order
+  following the taxonomy. See :issue:`476`.
 
 .. _release-v1-11-2:
 
