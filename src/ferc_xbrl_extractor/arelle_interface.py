@@ -10,7 +10,6 @@ import stringcase
 from arelle import Cntlr, FileSource, ModelManager, ModelXbrl, XbrlConst
 from arelle.ModelDocumentType import ModelDocumentType
 from arelle.ModelDtsObject import ModelConcept
-from arelle.ModelObject import ModelObject
 from arelle.ViewFileRelationshipSet import ViewRelationshipSet
 from pydantic import BaseModel
 
@@ -300,12 +299,8 @@ class Metadata(BaseModel):
             assert reference.role is not None
             reference_name = reference.modelXbrl.roleTypeDefinition(reference.role)
             # Several values can make up a single reference. Create a dictionary with these.
-            # iterchildren() is inherited from lxml's generic `_Element`, but Arelle
-            # registers its own element class, so children are actually `ModelObject`s
-            # with `localName`/`stringValue` attributes lxml's stubs don't know about.
             part_dict = {
-                cast(ModelObject, part).localName: cast(ModelObject, part).stringValue
-                for part in reference.iterchildren()
+                part.localName: part.stringValue for part in reference.iterchildren()
             }
 
             # There can also be several references with the same name, so store in list
