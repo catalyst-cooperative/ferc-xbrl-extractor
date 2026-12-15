@@ -173,11 +173,16 @@ def _taxonomy_view(
                 cntlr.logger.warning(f"Failed try #{try_count}, retrying in {backoff}s")
                 time.sleep(backoff)
             except TaxonomyLoadError as error:
+                will_retry = error.retryable and (try_count + 1) < max_retries
                 # The incomplete taxonomy is no use, and shouldn't pile up in memory
                 if taxonomy is not None:
+                    if will_retry:
+                        # Closing the taxonomy would also close an in-memory archive
+                        # it was loaded from, which can't be reopened for the retry.
+                        taxonomy.closeFileSource = False
                     taxonomy.close()
                     taxonomy = None
-                if not error.retryable or (try_count + 1) == max_retries:
+                if not will_retry:
                     raise
                 backoff = 2 ** (try_count + 1)
                 cntlr.logger.warning(

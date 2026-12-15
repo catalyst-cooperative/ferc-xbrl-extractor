@@ -1,5 +1,8 @@
 """Test the internal Arelle interface helpers."""
 
+import io
+import zipfile
+
 import pytest
 
 from ferc_xbrl_extractor import arelle_interface
@@ -71,6 +74,32 @@ def test_taxonomy_view_raises_on_missing_remote_document(offline_cntlr, tmp_path
     url = "http://example.invalid/missing.xsd"
     with pytest.raises(arelle_interface.TaxonomyLoadError, match=url):
         arelle_interface._taxonomy_view(_write_schema(tmp_path, url))
+
+
+def test_taxonomy_view_retries_archive_with_unreadable_download(offline_cntlr, mocker):
+    """Every attempt can read an in-memory archive, even after an earlier one failed.
+
+    Closing a failed taxonomy also closes the archive it was loaded from, which can't
+    be reopened, so the next attempt would fail on the archive's own entry point
+    instead of the download which actually failed.
+    """
+    url = "http://example.invalid/missing.xsd"
+    schema = (
+        '<schema xmlns="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:a">'
+        f'<import namespace="urn:b" schemaLocation="{url}"/></schema>'
+    )
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as zipped:
+        zipped.writestr("taxonomy/entry.xsd", schema)
+    archive.seek(0)
+    sleep = mocker.patch.object(arelle_interface.time, "sleep")
+
+    with pytest.raises(arelle_interface.TaxonomyLoadError) as error:
+        arelle_interface.load_taxonomy_from_archive(archive, "taxonomy/entry.xsd")
+
+    assert url in str(error.value)
+    assert "entry.xsd" not in str(error.value)
+    assert sleep.call_count == 3
 
 
 @pytest.mark.parametrize(
