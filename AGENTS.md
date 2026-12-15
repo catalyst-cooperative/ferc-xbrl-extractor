@@ -109,12 +109,15 @@ change complete, and `hatch run lint:format` if it touched Python code.
 - Update `docs/release_notes.rst` for user-facing changes. Add entries to a
     `1.Y.Z (Unreleased)` section at the top of the file (create it, copying the
     format of the most recent released section, if it doesn't exist yet). Reference
-    the relevant PR and/or issue number using the `sphinx-issues` roles, e.g.
-    `` :pr:`123` `` / `` :issue:`123` ``. Keep each bullet to one concise,
-    intent-focused sentence -- describe *what changed and why*, not an enumeration
-    of every file or line touched; that's what the PR diff and commit messages are
-    for. This has been a recurring correction, so treat a multi-sentence bullet as a
-    sign to cut it down before committing.
+    the relevant issue and PR using the `sphinx-issues` roles, e.g.
+    `` :issue:`123` `` / `` :pr:`124` ``; each bullet should cite both (the PR
+    number is known once the PR is opened, so add it then). Each PR gets at most one
+    bullet per section (e.g. "Bug Fixes"), even if it has several commits or
+    changes: fold them into that single bullet. A bullet may run to several
+    sentences but no more than 5 lines, and should describe *what changed and why*,
+    not enumerate every file or line touched; that's what the PR diff and commit
+    messages are for. This has been a recurring correction, so treat a longer bullet
+    as a sign to cut it down before committing.
 - Don't trust the file's existing top section number alone to know what the next
     version is -- it can lag behind reality. Run `git tag --sort=-v:refname | head -1`
     to find the actual most-recently-released version, and base the next number on
