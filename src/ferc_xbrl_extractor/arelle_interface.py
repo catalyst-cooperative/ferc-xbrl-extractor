@@ -42,6 +42,10 @@ _UNREADABLE_CODES = frozenset(
 )
 
 
+# How many unreadable documents or messages a TaxonomyLoadError lists before summarizing
+MAX_ERROR_DETAILS = 10
+
+
 class _LogCollector(logging.Handler):
     """Hold the messages Arelle logs during a load."""
 
@@ -82,9 +86,9 @@ def _check_complete(
     message = ["Arelle could not read every document in the taxonomy:"]
     if codes:
         message.append(f"Error codes: {', '.join(sorted(codes))}")
-    message += details[:10]
-    if len(details) > 10:
-        message.append(f"... and {len(details) - 10} more lines")
+    message += details[:MAX_ERROR_DETAILS]
+    if len(details) > MAX_ERROR_DETAILS:
+        message.append(f"... and {len(details) - MAX_ERROR_DETAILS} more lines")
     # Arelle keeps empty or broken downloads, and doesn't always say which one failed
     message.append(
         "If this persists, a cached download may be corrupt. Delete the cache "

@@ -95,8 +95,10 @@ def test_taxonomy_view_raises_on_unreadable_local_document(
 
 def test_check_complete_error_message(mocker):
     """The error names the codes, counts omitted lines, and says how to recover."""
+    limit = arelle_interface.MAX_ERROR_DETAILS
+    omitted = 2
     taxonomy = mocker.MagicMock(
-        urlUnloadableDocs={f"{i:02}.xsd": True for i in range(12)},
+        urlUnloadableDocs={f"{i:02}.xsd": True for i in range(limit + omitted)},
         urlDocs={},
         errors=["IOerror"],
     )
@@ -106,9 +108,9 @@ def test_check_complete_error_message(mocker):
 
     message = str(error.value)
     assert "Error codes: IOerror" in message
-    assert "09.xsd" in message
-    assert "10.xsd" not in message
-    assert "and 2 more lines" in message
+    assert f"{limit - 1:02}.xsd" in message
+    assert f"{limit:02}.xsd" not in message
+    assert f"and {omitted} more lines" in message
     assert message.endswith("try again: /path/to/cache")
 
 
