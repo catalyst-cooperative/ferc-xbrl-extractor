@@ -18,11 +18,10 @@ from pydantic import BaseModel
 class TaxonomyLoadError(RuntimeError):
     """Raised when Arelle can't read every document in a taxonomy.
 
-    Attributes:
-        retryable: Whether trying again could help, which is only the case if some
-            of the unreadable documents are downloaded: FERC's servers sometimes
-            reject requests with an HTML page. Documents which are part of a local
-            file or archive won't change.
+    The ``retryable`` attribute says whether trying again could help, which is only
+    the case if some of the unreadable documents are downloaded: FERC's servers
+    sometimes reject requests with an HTML page. Documents which are part of a local
+    file or archive won't change.
     """
 
     def __init__(self, message: str, *, retryable: bool = False) -> None:

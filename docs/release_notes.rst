@@ -12,12 +12,11 @@ Bug Fixes
 ^^^^^^^^^
 
 * Taxonomy loading now raises ``TaxonomyLoadError`` when any local or remote document
-  can't be read, instead of silently omitting tables or failing later. See
-  :issue:`476`.
-* Output columns now have the same order and dtype on every run, with column order
-  following the taxonomy. See :issue:`476`.
-* Taxonomy loading is retried when FERC's servers reject requests for some of the
-  documents, instead of failing on the first rejection. See :issue:`476`.
+  can't be read, instead of silently omitting tables or failing later. Output columns
+  have the same order and dtype on every run, with column order following the
+  taxonomy. Taxonomy loading is retried when FERC's servers reject requests for some of
+  the documents, instead of failing on the first rejection. See issue :issue:`476` and
+  PR :pr:`479`.
 
 .. _release-v1-11-2:
 
