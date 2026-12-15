@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import shutil
+import tempfile
 import time
 from pathlib import Path
 from typing import Any, BinaryIO, Literal, cast
@@ -100,6 +102,29 @@ def _check_complete(
     )
 
 
+def _seed_web_cache(builtin_dir: str, cache_dir: str) -> None:
+    """Copy the standard schemas bundled with Arelle into its web cache.
+
+    Arelle only reads its bundled copies in offline mode, and otherwise downloads
+    them from ``www.xbrl.org`` and friends. We can't work offline, since FERC
+    taxonomies also reference documents which aren't bundled.
+    """
+    for source in Path(builtin_dir).rglob("*"):
+        target = Path(cache_dir) / source.relative_to(builtin_dir)
+        if not source.is_file() or target.exists():
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        # Copy then rename, so concurrent processes never see a partial file
+        with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as temp:
+            temp_path = Path(temp.name)
+        try:
+            shutil.copyfile(source, temp_path)
+            temp_path.replace(target)
+        finally:
+            # Only still there if the copy or rename failed
+            temp_path.unlink(missing_ok=True)
+
+
 def _taxonomy_view(
     taxonomy_source: str | FileSource.FileSource, max_retries: int = 4
 ) -> tuple[ModelXbrl.ModelXbrl, ViewRelationshipSet]:
@@ -152,6 +177,9 @@ def _taxonomy_view(
     # Arelle types `logger` as `Logger | None` since it's unset until `startLogging()`
     # runs -- which we just did, so it's populated from here on.
     assert cntlr.logger is not None
+    _seed_web_cache(cntlr.webCache.builtInCacheDir, cntlr.webCache.cacheDir)
+    # Published taxonomy documents don't change, so never re-check cached copies.
+    cntlr.webCache.maxAgeSeconds = float("inf")
     # Keep the messages from this load, for reporting which documents were unreadable
     log_collector = _LogCollector()
     cntlr.logger.addHandler(log_collector)
