@@ -16,7 +16,19 @@ from pydantic import BaseModel
 
 
 class TaxonomyLoadError(RuntimeError):
-    """Raised when Arelle can't read every document in a taxonomy."""
+    """Raised when Arelle can't read every document in a taxonomy.
+
+    Attributes:
+        retryable: Whether trying again could help, which is only the case if some
+            of the unreadable documents are downloaded: FERC's servers sometimes
+            reject requests with an HTML page. Documents which are part of a local
+            file or archive won't change.
+    """
+
+    def __init__(self, message: str, *, retryable: bool = False) -> None:
+        """Describe the unreadable documents, and whether to try again."""
+        super().__init__(message)
+        self.retryable = retryable
 
 
 # Arelle message codes which mean a document was skipped or only partly parsed
@@ -78,11 +90,14 @@ def _check_complete(
         "If this persists, a cached download may be corrupt. Delete the cache "
         f"directory and try again: {cache_dir}"
     )
-    raise TaxonomyLoadError("\n".join(message))
+    raise TaxonomyLoadError(
+        "\n".join(message),
+        retryable=any(url.startswith(("http://", "https://")) for url in unreadable),
+    )
 
 
 def _taxonomy_view(
-    taxonomy_source: str | FileSource.FileSource, max_retries: int = 7
+    taxonomy_source: str | FileSource.FileSource, max_retries: int = 4
 ) -> tuple[ModelXbrl.ModelXbrl, ViewRelationshipSet]:
     """Use Arelle to load a taxonomy and build its parent-child relationship view.
 
@@ -107,15 +122,23 @@ def _taxonomy_view(
     ``test_taxonomy_view_retries_then_raises_after_max_retries`` (unit) for
     coverage of this behavior.
 
+    FERC's servers also sometimes reject requests, returning an HTML page in place of
+    a document, which Arelle reports as unreadable. This also lasts only a moment, so
+    a ``TaxonomyLoadError`` for documents which are downloaded is retried too, within
+    the same ``max_retries``. Arelle keeps the documents it did download, so each
+    attempt only fetches the missing ones. A failure for documents which aren't
+    downloaded, like those in a local archive, is raised at once.
+
     Args:
         taxonomy_source: URL, local path, or in-memory ``FileSource`` pointing
             at the taxonomy entry point.
         max_retries: Maximum number of load attempts before giving up and
-            re-raising the last ``FileExistsError``.
+            re-raising the last ``FileExistsError`` or ``TaxonomyLoadError``.
 
     Raises:
         TaxonomyLoadError: If any document in the taxonomy, local or remote, can't
-            be read. Arelle would otherwise carry on with a partial taxonomy.
+            be read, after retrying those which are downloaded. Arelle would
+            otherwise carry on with a partial taxonomy.
     """
     if max_retries < 1:
         raise ValueError(f"max_retries must be at least 1, got {max_retries}")
@@ -132,15 +155,33 @@ def _taxonomy_view(
     try:
         model_manager = ModelManager.initialize(cntlr)
         for try_count in range(max_retries):
+            # Only the messages of the latest attempt describe its failure
+            log_collector.records.clear()
             try:
                 cntlr.logger.debug(f"Try #{try_count}: {taxonomy_source=}")
                 taxonomy = ModelXbrl.load(model_manager, taxonomy_source)
+                _check_complete(
+                    taxonomy, log_collector.records, cntlr.webCache.cacheDir
+                )
                 break
             except FileExistsError:
                 if (try_count + 1) == max_retries:
                     raise
                 backoff = 2 ** (try_count + 1)
                 cntlr.logger.warning(f"Failed try #{try_count}, retrying in {backoff}s")
+                time.sleep(backoff)
+            except TaxonomyLoadError as error:
+                # The incomplete taxonomy is no use, and shouldn't pile up in memory
+                if taxonomy is not None:
+                    taxonomy.close()
+                    taxonomy = None
+                if not error.retryable or (try_count + 1) == max_retries:
+                    raise
+                backoff = 2 ** (try_count + 1)
+                cntlr.logger.warning(
+                    f"Failed try #{try_count}, some documents were unreadable, "
+                    f"retrying in {backoff}s"
+                )
                 time.sleep(backoff)
     finally:
         # The "arelle" logger is global, so handlers pile up unless removed.
@@ -150,7 +191,6 @@ def _taxonomy_view(
     # final iteration -- the guard above guarantees at least one iteration -- but a
     # static checker can't derive that from `range(max_retries)` alone.
     assert taxonomy is not None
-    _check_complete(taxonomy, log_collector.records, cntlr.webCache.cacheDir)
 
     view = ViewRelationshipSet(taxonomy, "taxonomy.json", "roles", None, None, None)
     view.view(XbrlConst.parentChild, None, None, None)

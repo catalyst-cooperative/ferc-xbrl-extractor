@@ -52,6 +52,8 @@ def offline_cntlr(mocker, tmp_path):
     cntlr.webCache.cacheDir = str(tmp_path / "cache")
     cntlr.webCache.workOffline = True
     mocker.patch.object(arelle_interface.Cntlr, "Cntlr", return_value=cntlr)
+    # Downloaded documents which can't be read are retried, after waiting
+    mocker.patch.object(arelle_interface.time, "sleep")
     return cntlr
 
 
@@ -108,3 +110,118 @@ def test_check_complete_error_message(mocker):
     assert "10.xsd" not in message
     assert "and 2 more lines" in message
     assert message.endswith("try again: /path/to/cache")
+
+
+@pytest.fixture
+def mocked_load(mocker):
+    """Replace everything which _taxonomy_view() does with Arelle, except retrying.
+
+    Returns the mocks for loading a taxonomy, checking it, and sleeping.
+    """
+    mocker.patch.object(
+        arelle_interface.Cntlr, "Cntlr", return_value=mocker.MagicMock()
+    )
+    mocker.patch.object(
+        arelle_interface.ModelManager, "initialize", return_value=mocker.MagicMock()
+    )
+    mocker.patch.object(arelle_interface, "ViewRelationshipSet")
+    load = mocker.patch.object(
+        arelle_interface.ModelXbrl, "load", side_effect=lambda *_: mocker.MagicMock()
+    )
+    check = mocker.patch.object(arelle_interface, "_check_complete")
+    sleep = mocker.patch.object(arelle_interface.time, "sleep")
+    return load, check, sleep
+
+
+def _rejected(retryable=True):
+    return arelle_interface.TaxonomyLoadError("rejected", retryable=retryable)
+
+
+def test_taxonomy_view_retries_unreadable_downloads(mocked_load):
+    """A rejected download is retried, and the incomplete taxonomy is closed."""
+    load, check, sleep = mocked_load
+    check.side_effect = [_rejected(), _rejected(), None]
+
+    arelle_interface._taxonomy_view("https://example.com/a.xsd")
+
+    assert load.call_count == 3
+    assert [call.args[0] for call in sleep.call_args_list] == [2, 4]
+    closed = [call.args[0].close.called for call in check.call_args_list]
+    assert closed == [True, True, False]
+
+
+def test_taxonomy_view_gives_up_on_unreadable_downloads(mocked_load):
+    """Retrying stops after the default number of attempts."""
+    load, check, sleep = mocked_load
+    check.side_effect = _rejected()
+
+    with pytest.raises(arelle_interface.TaxonomyLoadError, match="rejected"):
+        arelle_interface._taxonomy_view("https://example.com/a.xsd")
+
+    assert load.call_count == 4
+    assert [call.args[0] for call in sleep.call_args_list] == [2, 4, 8]
+    assert all(call.args[0].close.called for call in check.call_args_list)
+
+
+def test_taxonomy_view_unreadable_downloads_respect_max_retries(mocked_load):
+    """A smaller max_retries also limits retries of unreadable downloads."""
+    load, check, _sleep = mocked_load
+    check.side_effect = _rejected()
+
+    with pytest.raises(arelle_interface.TaxonomyLoadError):
+        arelle_interface._taxonomy_view("https://example.com/a.xsd", max_retries=2)
+
+    assert load.call_count == 2
+
+
+def test_taxonomy_view_does_not_retry_local_documents(mocked_load):
+    """Documents which aren't downloaded won't change, so it fails at once."""
+    load, check, sleep = mocked_load
+    check.side_effect = _rejected(retryable=False)
+
+    with pytest.raises(arelle_interface.TaxonomyLoadError):
+        arelle_interface._taxonomy_view("local.xsd")
+
+    assert load.call_count == 1
+    assert not sleep.called
+
+
+def test_taxonomy_view_forgets_messages_of_earlier_attempts(mocked_load, mocker):
+    """The messages passed to the check are those of its own attempt."""
+    _load, check, _sleep = mocked_load
+    seen = []
+
+    def check_complete(_taxonomy, records, _cache_dir):
+        seen.append(list(records))
+        if len(seen) == 1:
+            records.append("message of the first attempt")
+            raise _rejected()
+
+    check.side_effect = check_complete
+
+    arelle_interface._taxonomy_view("https://example.com/a.xsd")
+
+    assert seen == [[], []]
+
+
+@pytest.mark.parametrize(
+    ("unreadable", "codes", "retryable"),
+    [
+        pytest.param(["https://example.com/a.xsd"], [], True, id="downloaded"),
+        pytest.param(["/path/to/a.xsd"], [], False, id="local"),
+        pytest.param(
+            ["/path/to/a.xsd", "http://example.com/b.xsd"], [], True, id="mix"
+        ),
+        pytest.param([], ["IOerror"], False, id="only-code"),
+    ],
+)
+def test_check_complete_retryable(mocker, unreadable, codes, retryable):
+    """Only unreadable documents which are downloaded are worth retrying."""
+    taxonomy = mocker.MagicMock(
+        urlUnloadableDocs=dict.fromkeys(unreadable, True), urlDocs={}, errors=codes
+    )
+
+    with pytest.raises(arelle_interface.TaxonomyLoadError) as error:
+        arelle_interface._check_complete(taxonomy, [], "/path/to/cache")
+
+    assert error.value.retryable is retryable

@@ -16,6 +16,8 @@ Bug Fixes
   :issue:`476`.
 * Output columns now have the same order and dtype on every run, with column order
   following the taxonomy. See :issue:`476`.
+* Taxonomy loading is retried when FERC's servers reject requests for some of the
+  documents, instead of failing on the first rejection. See :issue:`476`.
 
 .. _release-v1-11-2:
 
