@@ -105,7 +105,7 @@ repos:
         verbose: false
         pass_filenames: false
         always_run: true
-        entry: hatch run test:unit
+        entry: hatch run +py=3.14 test:unit
 
       # Type check with pyrefly. This has to be a local hook rather than an official
       # pre-commit repo for pyrefly: running it through the hatch types environment

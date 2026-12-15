@@ -16,6 +16,8 @@ Bug Fixes
   have the same order and dtype on every run, with column order following the
   taxonomy. Taxonomy loading is retried, up to 4 attempts, when FERC's servers reject
   requests for some of the documents. See issue :issue:`476` and PR :pr:`479`.
+* The CI test matrix now runs each of its Python versions, rather than 3.14 for all,
+  and code which only worked on 3.14 now works on 3.11. See :issue:`474`.
 
 .. _release-v1-11-2:
 

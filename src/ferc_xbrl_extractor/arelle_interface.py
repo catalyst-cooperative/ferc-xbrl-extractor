@@ -1,5 +1,7 @@
 """Abstract away interface to Arelle XBRL Library."""
 
+from __future__ import annotations
+
 import logging
 import time
 from pathlib import Path

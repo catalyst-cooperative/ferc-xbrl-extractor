@@ -241,12 +241,13 @@ Some of the available commands:
 
 .. code-block:: bash
 
-    # Run all tests and collect coverage
-    hatch run test:all
+    # Run all tests and collect coverage on Python 3.14
+    # (omit +py=3.14 to run the whole 3.11-3.15 test matrix)
+    hatch run +py=3.14 test:all
     # Run only unit tests
-    hatch run test:unit
+    hatch run +py=3.14 test:unit
     # Run only integration tests
-    hatch run test:integration
+    hatch run +py=3.14 test:integration
     # Run linters and formatters
     hatch run lint:all
     # Check code without modifying
