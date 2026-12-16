@@ -1,6 +1,7 @@
 """Test the internal Arelle interface helpers."""
 
 import io
+import logging
 import zipfile
 
 import pytest
@@ -156,6 +157,7 @@ def mocked_load(mocker):
     mocker.patch.object(
         arelle_interface.ModelManager, "initialize", return_value=mocker.MagicMock()
     )
+    mocker.patch.object(arelle_interface, "_seed_web_cache")
     mocker.patch.object(arelle_interface, "ViewRelationshipSet")
     load = mocker.patch.object(
         arelle_interface.ModelXbrl, "load", side_effect=lambda *_: mocker.MagicMock()
@@ -226,7 +228,9 @@ def test_taxonomy_view_forgets_messages_of_earlier_attempts(mocked_load, mocker)
     def check_complete(_taxonomy, records, _cache_dir):
         seen.append(list(records))
         if len(seen) == 1:
-            records.append("message of the first attempt")
+            records.append(
+                logging.makeLogRecord({"msg": "first attempt", "levelno": logging.INFO})
+            )
             raise _rejected()
 
     check.side_effect = check_complete
@@ -288,3 +292,54 @@ def test_seed_web_cache_removes_temp_file_on_failure(tmp_path, mocker):
         arelle_interface._seed_web_cache(str(builtin), str(cache))
 
     assert not list(cache.iterdir())
+
+
+def test_taxonomy_view_summarizes_logs(offline_cntlr, tmp_path, caplog):
+    """Arelle's messages are logged once each, and handlers don't accumulate."""
+    (tmp_path / "ref.xsd").write_text("<html><br></html>")
+    (tmp_path / "entry.xsd").write_text(
+        '<schema xmlns="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:a">'
+        '<import namespace="urn:b" schemaLocation="ref.xsd"/></schema>'
+    )
+    handlers = list(logging.getLogger("arelle").handlers)
+
+    for _ in range(2):
+        caplog.clear()
+        with pytest.raises(arelle_interface.TaxonomyLoadError):
+            arelle_interface._taxonomy_view(str(tmp_path / "entry.xsd"))
+        assert caplog.text.count("xmlSchema:syntax") == 1
+
+    assert logging.getLogger("arelle").handlers == handlers
+
+
+def test_taxonomy_view_removes_log_handler_if_setup_fails(offline_cntlr, mocker):
+    """A failure before loading starts doesn't leave a handler on the global logger."""
+    mocker.patch.object(arelle_interface, "_seed_web_cache", side_effect=OSError)
+    handlers = list(logging.getLogger("arelle").handlers)
+
+    with pytest.raises(OSError):
+        arelle_interface._taxonomy_view("unused.xsd")
+
+    assert logging.getLogger("arelle").handlers == handlers
+
+
+def test_log_collector_summarizes_every_attempt(caplog):
+    """Messages of earlier attempts are still summarized after starting a new one."""
+    collector = arelle_interface._LogCollector()
+    for attempt in range(2):
+        collector.next_attempt()
+        collector.emit(
+            logging.makeLogRecord(
+                {
+                    "levelno": logging.ERROR,
+                    "msg": f"attempt {attempt}",
+                    "messageCode": "IOerror",
+                }
+            )
+        )
+
+    assert len(collector.records) == 1
+    with caplog.at_level(logging.INFO):
+        collector.summarize()
+
+    assert "Arelle reported 'IOerror' 2 time(s), first: attempt 0" in caplog.text
