@@ -2,10 +2,10 @@
 Release Notes
 =======================================================================================
 
-.. _release-v1-11-3:
+.. _release-v1-12-0:
 
 ---------------------------------------------------------------------------------------
-1.11.3 (Unreleased)
+1.12.0 (2026-12-15)
 ---------------------------------------------------------------------------------------
 
 Bug Fixes
@@ -17,10 +17,14 @@ Bug Fixes
   taxonomy. Taxonomy loading is retried, up to 4 attempts, when FERC's servers reject
   requests for some of the documents. See issue :issue:`476` and PR :pr:`479`.
 * The CI test matrix now runs each of its Python versions, rather than 3.14 for all,
-  and code which only worked on 3.14 now works on 3.11. See :issue:`474`.
+  and code which only worked on 3.14 now works on 3.11. See issue :issue:`474` and
+  PR :pr:`478`.
 * The standard schemas bundled with Arelle are no longer downloaded, so that slow or
-  unreachable servers are less likely to break an extraction. See :issue:`475` and
-  :pr:`481`.
+  unreachable servers are less likely to break an extraction. See issue :issue:`475`
+  and PR :pr:`481`.
+* The SQLite connection used to write extracted data is now closed when writing
+  finishes, rather than whenever it is garbage collected, which also stops
+  ``ResourceWarning`` messages in the tests. See PR :pr:`482`.
 
 .. _release-v1-11-2:
 
