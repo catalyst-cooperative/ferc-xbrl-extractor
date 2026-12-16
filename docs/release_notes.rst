@@ -24,7 +24,7 @@ Bug Fixes
   and PR :pr:`481`.
 * The SQLite connection used to write extracted data is now closed when writing
   finishes, rather than whenever it is garbage collected, which also stops
-  ``ResourceWarning`` messages in the tests.
+  ``ResourceWarning`` messages in the tests. See PR :pr:`482`.
 
 .. _release-v1-11-2:
 
