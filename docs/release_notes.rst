@@ -2,6 +2,19 @@
 Release Notes
 =======================================================================================
 
+.. _release-v1-12-1:
+
+---------------------------------------------------------------------------------------
+1.12.1 (Unreleased)
+---------------------------------------------------------------------------------------
+
+Bug Fixes
+^^^^^^^^^
+
+* Arelle's warnings and errors are now summarized by message code during taxonomy
+  loading, instead of being logged individually. Full messages are available at the
+  DEBUG level. See issue :issue:`477` and PR :pr:`483`.
+
 .. _release-v1-12-0:
 
 ---------------------------------------------------------------------------------------
