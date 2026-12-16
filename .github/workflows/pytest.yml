@@ -24,6 +24,14 @@ jobs:
           enable-cache: true
       - name: Install hatch
         run: uv tool install hatch
+      # Arelle downloads the documents that FERC taxonomies reference into this
+      # directory. Reusing it keeps tests from depending on those servers being up.
+      - name: Cache Arelle downloads
+        uses: actions/cache@v6
+        with:
+          path: ~/.config/arelle/cache
+          key: arelle-${{ hashFiles('tests/integration/data/*taxonomies.zip') }}
+          restore-keys: arelle-
       - name: Log environment details
         run: |
           uv --version

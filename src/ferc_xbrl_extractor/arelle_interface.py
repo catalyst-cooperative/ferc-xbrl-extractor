@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import shutil
+import tempfile
 import time
 from pathlib import Path
 from typing import Any, BinaryIO, Literal, cast
@@ -50,10 +52,16 @@ class _LogCollector(logging.Handler):
     """Hold the messages Arelle logs during a load."""
 
     def __init__(self) -> None:
+        """Start with no records."""
         super().__init__()
         self.records: list[logging.LogRecord] = []
 
     def emit(self, record: logging.LogRecord) -> None:
+        """Keep the record, rather than writing it anywhere.
+
+        Args:
+            record: A message logged by Arelle.
+        """
         self.records.append(record)
 
 
@@ -67,6 +75,19 @@ def _check_complete(
     Arelle has no single indication of this. Some documents are listed as unloadable,
     others are kept as "unknown XML" (e.g. an HTML error page saved in place of a
     schema), and for some there's only an error code.
+
+    Args:
+        taxonomy: The taxonomy Arelle just loaded, which is inspected for documents
+            it couldn't read.
+        records: The messages Arelle logged during this load attempt only. Those
+            whose message code marks an unreadable document are quoted in the error.
+        cache_dir: Arelle's web cache directory. It's only named in the error message,
+            so the user knows where to delete a corrupt download.
+
+    Raises:
+        TaxonomyLoadError: If any document was unreadable. Its ``retryable``
+            attribute is true only if some of those documents are downloaded rather
+            than local, since only a download could succeed on another attempt.
     """
     unreadable = {url for url, blocked in taxonomy.urlUnloadableDocs.items() if blocked}
     unreadable |= {
@@ -98,6 +119,46 @@ def _check_complete(
         "\n".join(message),
         retryable=any(url.startswith(("http://", "https://")) for url in unreadable),
     )
+
+
+def _seed_web_cache(builtin_dir: str, cache_dir: str) -> None:
+    """Copy the standard schemas bundled with Arelle into its web cache.
+
+    Arelle only reads its bundled copies in offline mode, and otherwise downloads
+    them from ``www.xbrl.org`` and friends. We can't work offline, since FERC
+    taxonomies also reference documents which aren't bundled.
+
+    Files already in the cache are left alone, as they may be newer downloads. Each
+    file is copied to a temporary name and then renamed, so processes loading
+    taxonomies at the same time never read a partly copied file.
+
+    Args:
+        builtin_dir: Arelle's directory of bundled documents, as given by
+            ``cntlr.webCache.builtInCacheDir``. Its layout mirrors the cache's: a
+            directory per scheme and host, e.g. ``http/www.xbrl.org/...``.
+        cache_dir: Arelle's web cache directory, as given by
+            ``cntlr.webCache.cacheDir``, where Arelle looks for a document before
+            downloading it. Created if it doesn't exist. Each bundled file is copied
+            to the same relative path inside it.
+
+    Raises:
+        OSError: If a file can't be copied into the cache. No partly copied file is
+            left behind.
+    """
+    for source in Path(builtin_dir).rglob("*"):
+        target = Path(cache_dir) / source.relative_to(builtin_dir)
+        if not source.is_file() or target.exists():
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        # Copy then rename, so concurrent processes never see a partial file
+        with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as temp:
+            temp_path = Path(temp.name)
+        try:
+            shutil.copyfile(source, temp_path)
+            temp_path.replace(target)
+        finally:
+            # Only still there if the copy or rename failed
+            temp_path.unlink(missing_ok=True)
 
 
 def _taxonomy_view(
@@ -152,6 +213,9 @@ def _taxonomy_view(
     # Arelle types `logger` as `Logger | None` since it's unset until `startLogging()`
     # runs -- which we just did, so it's populated from here on.
     assert cntlr.logger is not None
+    _seed_web_cache(cntlr.webCache.builtInCacheDir, cntlr.webCache.cacheDir)
+    # Published taxonomy documents don't change, so never re-check cached copies.
+    cntlr.webCache.maxAgeSeconds = float("inf")
     # Keep the messages from this load, for reporting which documents were unreadable
     log_collector = _LogCollector()
     cntlr.logger.addHandler(log_collector)

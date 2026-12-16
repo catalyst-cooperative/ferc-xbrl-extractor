@@ -36,6 +36,7 @@ def test_taxonomy_view_retries_then_raises_after_max_retries(mocker):
     mocker.patch.object(
         arelle_interface.ModelManager, "initialize", return_value=mocker.MagicMock()
     )
+    mocker.patch.object(arelle_interface, "_seed_web_cache")
     mock_sleep = mocker.patch.object(arelle_interface.time, "sleep")
     mock_load = mocker.patch.object(
         arelle_interface.ModelXbrl, "load", side_effect=FileExistsError
@@ -256,3 +257,34 @@ def test_check_complete_retryable(mocker, unreadable, codes, retryable):
         arelle_interface._check_complete(taxonomy, [], "/path/to/cache")
 
     assert error.value.retryable is retryable
+
+
+def test_seed_web_cache(tmp_path):
+    """Bundled schemas are copied into the cache without overwriting files."""
+    builtin, cache = tmp_path / "builtin", tmp_path / "cache"
+    for root, name, text in [
+        (builtin, "new.xsd", "bundled"),
+        (builtin, "old.xsd", "bundled"),
+        (cache, "old.xsd", "cached"),
+    ]:
+        (root / "http").mkdir(parents=True, exist_ok=True)
+        (root / "http" / name).write_text(text)
+
+    arelle_interface._seed_web_cache(str(builtin), str(cache))
+
+    assert (cache / "http" / "new.xsd").read_text() == "bundled"
+    assert (cache / "http" / "old.xsd").read_text() == "cached"
+    assert len(list((cache / "http").iterdir())) == 2
+
+
+def test_seed_web_cache_removes_temp_file_on_failure(tmp_path, mocker):
+    """A failed copy doesn't leave a stray file in the cache."""
+    builtin, cache = tmp_path / "builtin", tmp_path / "cache"
+    builtin.mkdir()
+    (builtin / "new.xsd").write_text("bundled")
+    mocker.patch.object(arelle_interface.shutil, "copyfile", side_effect=OSError)
+
+    with pytest.raises(OSError):
+        arelle_interface._seed_web_cache(str(builtin), str(cache))
+
+    assert not list(cache.iterdir())
