@@ -17,7 +17,10 @@ New Features
   its Arelle model and controller. This lets other tools, like the PUDL archiver, share
   this code rather than copy it. Failed loads now close their controller, and
   ``Taxonomy.from_source()`` closes its Arelle model and controller instead of leaving
-  them open for every taxonomy version it reads. See PR :pr:`484`.
+  them open for every taxonomy version it reads. The minimum Arelle version is now
+  2.39, the first release with the ``arelle.ModelDocumentType`` module that the
+  taxonomy checks import; the previous minimum of 2.32 couldn't import this package.
+  See PR :pr:`484`.
 
 .. _release-v1-12-0:
 
