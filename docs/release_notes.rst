@@ -2,6 +2,22 @@
 Release Notes
 =======================================================================================
 
+.. _release-v1-12-1:
+
+---------------------------------------------------------------------------------------
+1.12.1 (Unreleased)
+---------------------------------------------------------------------------------------
+
+New Features
+^^^^^^^^^^^^
+
+* Added :func:`ferc_xbrl_extractor.arelle_interface.load_validated_taxonomy`, which
+  loads a taxonomy with the same completeness checks and retries as the extractor, and
+  returns a :class:`ferc_xbrl_extractor.arelle_interface.LoadedTaxonomy` that closes
+  its Arelle model and controller. This lets other tools, like the PUDL archiver, share
+  this code rather than copy it. Failed loads now also close their controller. See
+  PR :pr:`484`.
+
 .. _release-v1-12-0:
 
 ---------------------------------------------------------------------------------------

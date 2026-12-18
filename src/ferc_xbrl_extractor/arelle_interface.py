@@ -17,6 +17,12 @@ from arelle.ModelDtsObject import ModelConcept
 from arelle.ViewFileRelationshipSet import ViewRelationshipSet
 from pydantic import BaseModel
 
+__all__ = [
+    "LoadedTaxonomy",
+    "TaxonomyLoadError",
+    "load_validated_taxonomy",
+]
+
 
 class TaxonomyLoadError(RuntimeError):
     """Raised when Arelle can't read every document in a taxonomy.
@@ -161,10 +167,45 @@ def _seed_web_cache(builtin_dir: str, cache_dir: str) -> None:
             temp_path.unlink(missing_ok=True)
 
 
-def _taxonomy_view(
+class LoadedTaxonomy:
+    """A taxonomy loaded by Arelle, together with the controller that loaded it.
+
+    Use as a context manager so that the model and the controller are both closed once
+    you're done with the taxonomy. Closing also removes the controller's log handlers,
+    which otherwise pile up on Arelle's global logger. Entering the context manager
+    returns the Arelle ``ModelXbrl``.
+
+    Attributes:
+        cntlr: The Arelle controller that loaded the taxonomy.
+        model: The loaded taxonomy, which Arelle guarantees nothing about except that
+            :func:`load_validated_taxonomy` found every one of its documents readable.
+    """
+
+    def __init__(self, cntlr: Cntlr.Cntlr, model: ModelXbrl.ModelXbrl) -> None:
+        """Hold the controller and the taxonomy model it loaded."""
+        self.cntlr = cntlr
+        self.model = model
+
+    def close(self) -> None:
+        """Close the taxonomy model, then the controller."""
+        try:
+            self.model.close()
+        finally:
+            self.cntlr.close()
+
+    def __enter__(self) -> ModelXbrl.ModelXbrl:
+        """Return the taxonomy model."""
+        return self.model
+
+    def __exit__(self, *exc_info: object) -> None:
+        """Close the model and the controller."""
+        self.close()
+
+
+def load_validated_taxonomy(
     taxonomy_source: str | FileSource.FileSource, max_retries: int = 4
-) -> tuple[ModelXbrl.ModelXbrl, ViewRelationshipSet]:
-    """Use Arelle to load a taxonomy and build its parent-child relationship view.
+) -> LoadedTaxonomy:
+    """Use Arelle to load a taxonomy, and check that every document was readable.
 
     As it parses a taxonomy, Arelle downloads the schema/linkbase files it
     references to a local on-disk cache (managed by Arelle's own ``webCache``),
@@ -177,14 +218,13 @@ def _taxonomy_view(
     This is a transient condition, not a real failure: by the time we retry,
     the other caller has usually finished writing the file, so the retried
     ``ModelXbrl.load`` call reads the now-complete cache entry instead of
-    trying to write it again. The loop therefore retries *only*
-    ``FileExistsError``, with exponential backoff, up to ``max_retries``
-    attempts before giving up and re-raising. Any other exception (a genuinely
-    missing taxonomy, malformed XBRL, an unrelated network error, ...) is
-    allowed to propagate immediately on the first attempt, since retrying
-    those wouldn't help -- they aren't the race this loop exists to work
-    around. See ``test_concurrent_taxonomy_load`` (integration) and
-    ``test_taxonomy_view_retries_then_raises_after_max_retries`` (unit) for
+    trying to write it again. The loop therefore retries ``FileExistsError``, with
+    exponential backoff, up to ``max_retries`` attempts before giving up and
+    re-raising. Any other exception (a genuinely missing taxonomy, malformed XBRL,
+    an unrelated network error, ...) is allowed to propagate immediately on the
+    first attempt, since retrying those wouldn't help -- they aren't the race this
+    loop exists to work around. See ``test_concurrent_taxonomy_load`` (integration)
+    and ``test_taxonomy_view_retries_then_raises_after_max_retries`` (unit) for
     coverage of this behavior.
 
     FERC's servers also sometimes reject requests, returning an HTML page in place of
@@ -194,13 +234,31 @@ def _taxonomy_view(
     attempt only fetches the missing ones. A failure for documents which aren't
     downloaded, like those in a local archive, is raised at once.
 
+    A document which really is missing from FERC's server can't be told apart from a
+    transient rejection by its response. As of November 2026, FERC answers a GET for a
+    missing taxonomy file with HTTP 400 and the body ``{"reason":"File Not Found."}``
+    (not 404), it reportedly also uses 400 rather than 429 when rate-limiting, and a
+    HEAD request for a missing file returns 200. Only the body of a GET would tell
+    them apart, and Arelle doesn't expose it. So a missing file is retried like any
+    other download, and fails once the retries are used up.
+
+    Each call uses its own Arelle controller. If the taxonomy can't be loaded, the
+    failed model and the controller are closed before raising, so that failed
+    attempts don't accumulate open models or log handlers. On success the caller owns
+    the returned :class:`LoadedTaxonomy`, and should close it, e.g. by using it as a
+    context manager.
+
     Args:
         taxonomy_source: URL, local path, or in-memory ``FileSource`` pointing
             at the taxonomy entry point.
         max_retries: Maximum number of load attempts before giving up and
             re-raising the last ``FileExistsError`` or ``TaxonomyLoadError``.
 
+    Returns:
+        The loaded taxonomy, and the controller that loaded it.
+
     Raises:
+        ValueError: If ``max_retries`` is less than 1.
         TaxonomyLoadError: If any document in the taxonomy, local or remote, can't
             be read, after retrying those which are downloaded. Arelle would
             otherwise carry on with a partial taxonomy.
@@ -213,20 +271,21 @@ def _taxonomy_view(
     # Arelle types `logger` as `Logger | None` since it's unset until `startLogging()`
     # runs -- which we just did, so it's populated from here on.
     assert cntlr.logger is not None
-    _seed_web_cache(cntlr.webCache.builtInCacheDir, cntlr.webCache.cacheDir)
-    # Published taxonomy documents don't change, so never re-check cached copies.
-    cntlr.webCache.maxAgeSeconds = float("inf")
+    logger = cntlr.logger
     # Keep the messages from this load, for reporting which documents were unreadable
     log_collector = _LogCollector()
-    cntlr.logger.addHandler(log_collector)
+    logger.addHandler(log_collector)
     taxonomy: ModelXbrl.ModelXbrl | None = None
     try:
+        _seed_web_cache(cntlr.webCache.builtInCacheDir, cntlr.webCache.cacheDir)
+        # Published taxonomy documents don't change, so never re-check cached copies.
+        cntlr.webCache.maxAgeSeconds = float("inf")
         model_manager = ModelManager.initialize(cntlr)
         for try_count in range(max_retries):
             # Only the messages of the latest attempt describe its failure
             log_collector.records.clear()
             try:
-                cntlr.logger.debug(f"Try #{try_count}: {taxonomy_source=}")
+                logger.debug(f"Try #{try_count}: {taxonomy_source=}")
                 taxonomy = ModelXbrl.load(model_manager, taxonomy_source)
                 _check_complete(
                     taxonomy, log_collector.records, cntlr.webCache.cacheDir
@@ -236,7 +295,7 @@ def _taxonomy_view(
                 if (try_count + 1) == max_retries:
                     raise
                 backoff = 2 ** (try_count + 1)
-                cntlr.logger.warning(f"Failed try #{try_count}, retrying in {backoff}s")
+                logger.warning(f"Failed try #{try_count}, retrying in {backoff}s")
                 time.sleep(backoff)
             except TaxonomyLoadError as error:
                 will_retry = error.retryable and (try_count + 1) < max_retries
@@ -251,23 +310,47 @@ def _taxonomy_view(
                 if not will_retry:
                     raise
                 backoff = 2 ** (try_count + 1)
-                cntlr.logger.warning(
+                logger.warning(
                     f"Failed try #{try_count}, some documents were unreadable, "
                     f"retrying in {backoff}s"
                 )
                 time.sleep(backoff)
+        # The loop above always either assigns `taxonomy` and breaks, or raises on its
+        # final iteration -- the guard above guarantees at least one iteration -- but a
+        # static checker can't derive that from `range(max_retries)` alone.
+        assert taxonomy is not None
+    except BaseException:
+        # Nobody gets the controller if we fail, so close it here
+        cntlr.close()
+        raise
     finally:
         # The "arelle" logger is global, so handlers pile up unless removed.
-        cntlr.logger.removeHandler(log_collector)
+        logger.removeHandler(log_collector)
+    return LoadedTaxonomy(cntlr, taxonomy)
 
-    # The loop above always either assigns `taxonomy` and breaks, or raises on its
-    # final iteration -- the guard above guarantees at least one iteration -- but a
-    # static checker can't derive that from `range(max_retries)` alone.
-    assert taxonomy is not None
 
-    view = ViewRelationshipSet(taxonomy, "taxonomy.json", "roles", None, None, None)
-    view.view(XbrlConst.parentChild, None, None, None)
+def _taxonomy_view(
+    taxonomy_source: str | FileSource.FileSource, max_retries: int = 4
+) -> tuple[ModelXbrl.ModelXbrl, ViewRelationshipSet]:
+    """Load and validate a taxonomy, and build its parent-child relationship view.
 
+    See :func:`load_validated_taxonomy` for how the taxonomy is loaded, validated and
+    retried. The taxonomy's controller is left open, as the returned model is used
+    for as long as the process runs.
+
+    Args:
+        taxonomy_source: URL, local path, or in-memory ``FileSource`` pointing
+            at the taxonomy entry point.
+        max_retries: Maximum number of load attempts.
+    """
+    loaded = load_validated_taxonomy(taxonomy_source, max_retries=max_retries)
+    taxonomy = loaded.model
+    try:
+        view = ViewRelationshipSet(taxonomy, "taxonomy.json", "roles", None, None, None)
+        view.view(XbrlConst.parentChild, None, None, None)
+    except BaseException:
+        loaded.close()
+        raise
     return taxonomy, view
 
 

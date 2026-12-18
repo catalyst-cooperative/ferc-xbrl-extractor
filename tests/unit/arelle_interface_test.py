@@ -1,6 +1,7 @@
 """Test the internal Arelle interface helpers."""
 
 import io
+import logging
 import zipfile
 
 import pytest
@@ -288,3 +289,57 @@ def test_seed_web_cache_removes_temp_file_on_failure(tmp_path, mocker):
         arelle_interface._seed_web_cache(str(builtin), str(cache))
 
     assert not list(cache.iterdir())
+
+
+def test_load_validated_taxonomy_closes_model_and_controller(
+    offline_cntlr, tmp_path, mocker
+):
+    """The loaded taxonomy is a context manager which closes model and controller."""
+    path = tmp_path / "entry.xsd"
+    path.write_text(
+        '<schema xmlns="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:a"/>'
+    )
+    model_close = mocker.spy(arelle_interface.ModelXbrl.ModelXbrl, "close")
+    cntlr_close = mocker.spy(offline_cntlr, "close")
+
+    with arelle_interface.load_validated_taxonomy(str(path)) as taxonomy:
+        assert any(url.endswith("entry.xsd") for url in taxonomy.urlDocs)
+        assert not model_close.called
+        assert not cntlr_close.called
+
+    model_close.assert_called_once()
+    cntlr_close.assert_called_once()
+
+
+def test_load_validated_taxonomy_cleans_up_after_failure(
+    offline_cntlr, tmp_path, mocker
+):
+    """A failed load closes the controller and removes its log handler."""
+    cntlr_close = mocker.spy(offline_cntlr, "close")
+    arelle_logger = logging.getLogger("arelle")
+
+    for _ in range(3):
+        with pytest.raises(arelle_interface.TaxonomyLoadError):
+            arelle_interface.load_validated_taxonomy(
+                _write_schema(tmp_path, "https://example.com/missing.xsd"),
+                max_retries=1,
+            )
+
+    assert cntlr_close.call_count == 3
+    assert not any(
+        isinstance(handler, arelle_interface._LogCollector)
+        for handler in arelle_logger.handlers
+    )
+
+
+def test_taxonomy_view_closes_taxonomy_if_building_the_view_fails(mocked_load, mocker):
+    """If the relationship view can't be built, nothing is left open."""
+    mocker.patch.object(
+        arelle_interface, "ViewRelationshipSet", side_effect=RuntimeError("boom")
+    )
+    close = mocker.spy(arelle_interface.LoadedTaxonomy, "close")
+
+    with pytest.raises(RuntimeError, match="boom"):
+        arelle_interface._taxonomy_view("https://example.com/a.xsd")
+
+    close.assert_called_once()
