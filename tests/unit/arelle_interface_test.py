@@ -343,3 +343,29 @@ def test_taxonomy_view_closes_taxonomy_if_building_the_view_fails(mocked_load, m
         arelle_interface._taxonomy_view("https://example.com/a.xsd")
 
     close.assert_called_once()
+
+
+def test_load_validated_taxonomy_sets_the_user_agent(offline_cntlr, tmp_path):
+    """Arelle downloads documents with the user agent we give it."""
+    path = tmp_path / "entry.xsd"
+    path.write_text(
+        '<schema xmlns="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:a"/>'
+    )
+    agent = "my-tool/1.0 (+https://example.com; me@example.com)"
+
+    with arelle_interface.load_validated_taxonomy(str(path), user_agent=agent):
+        assert offline_cntlr.webCache.httpUserAgent == agent
+
+
+def test_load_validated_taxonomy_keeps_arelles_default_user_agent(
+    offline_cntlr, tmp_path
+):
+    """Without a user agent, Arelle's own default is left alone."""
+    default = offline_cntlr.webCache.httpUserAgent
+    path = tmp_path / "entry.xsd"
+    path.write_text(
+        '<schema xmlns="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:a"/>'
+    )
+
+    with arelle_interface.load_validated_taxonomy(str(path)):
+        assert offline_cntlr.webCache.httpUserAgent == default

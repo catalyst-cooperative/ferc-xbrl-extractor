@@ -204,8 +204,19 @@ class LoadedTaxonomy:
         self.close()
 
 
+def _new_controller(user_agent: str | None) -> Cntlr.Cntlr:
+    """Create an Arelle controller which logs to the console."""
+    cntlr = Cntlr.Cntlr()
+    cntlr.startLogging(logFileName="logToPrint")
+    if user_agent is not None:
+        cntlr.webCache.httpUserAgent = user_agent
+    return cntlr
+
+
 def load_validated_taxonomy(
-    taxonomy_source: str | FileSource.FileSource, max_retries: int = 4
+    taxonomy_source: str | FileSource.FileSource,
+    max_retries: int = 4,
+    user_agent: str | None = None,
 ) -> LoadedTaxonomy:
     """Use Arelle to load a taxonomy, and check that every document was readable.
 
@@ -255,6 +266,11 @@ def load_validated_taxonomy(
             at the taxonomy entry point.
         max_retries: Maximum number of load attempts before giving up and
             re-raising the last ``FileExistsError`` or ``TaxonomyLoadError``.
+        user_agent: The ``User-Agent`` header Arelle sends when it downloads
+            documents. It's best to name your tool and say how to contact you, e.g.
+            ``"my-tool/1.0 (+https://example.com/my-tool; me@example.com)"``, so a
+            server's operators can tell what is making requests. Arelle's default
+            is used if this is ``None``.
 
     Returns:
         The loaded taxonomy, and the controller that loaded it.
@@ -268,8 +284,7 @@ def load_validated_taxonomy(
     if max_retries < 1:
         raise ValueError(f"max_retries must be at least 1, got {max_retries}")
 
-    cntlr = Cntlr.Cntlr()
-    cntlr.startLogging(logFileName="logToPrint")
+    cntlr = _new_controller(user_agent)
     # Arelle types `logger` as `Logger | None` since it's unset until `startLogging()`
     # runs -- which we just did, so it's populated from here on.
     assert cntlr.logger is not None

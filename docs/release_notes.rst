@@ -20,6 +20,7 @@ New Features
   them open for every taxonomy version it reads. The minimum Arelle version is now
   2.39, the first release with the ``arelle.ModelDocumentType`` module that the
   taxonomy checks import; the previous minimum of 2.32 couldn't import this package.
+  ``load_validated_taxonomy()`` also takes a ``user_agent`` for Arelle's downloads.
   See PR :pr:`484`.
 
 .. _release-v1-12-0:
