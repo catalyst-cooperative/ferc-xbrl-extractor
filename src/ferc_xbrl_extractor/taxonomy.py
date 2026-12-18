@@ -13,7 +13,8 @@ from pydantic import AnyHttpUrl, BaseModel
 
 from ferc_xbrl_extractor.arelle_interface import (
     Metadata,
-    load_taxonomy_from_archive,
+    load_validated_taxonomy_from_archive,
+    parent_child_view,
 )
 
 ConceptDict = dict[str, ModelConcept]
@@ -249,16 +250,22 @@ class Taxonomy(BaseModel):
         if isinstance(taxonomy_source, Path):
             taxonomy_source = io.BytesIO(taxonomy_source.read_bytes())
 
-        taxonomy, view = load_taxonomy_from_archive(taxonomy_source, entry_point)
+        # Everything we keep is copied out of Arelle into plain pydantic models, so
+        # the Arelle model and controller can be closed as soon as we're done.
+        with load_validated_taxonomy_from_archive(
+            taxonomy_source, entry_point
+        ) as taxonomy:
+            view = parent_child_view(taxonomy)
 
-        # Create dictionary mapping concept names to concepts
-        concept_dict = {
-            str(name): concept for name, concept in taxonomy.qnameConcepts.items()
-        }
+            # Create dictionary mapping concept names to concepts
+            concept_dict = {
+                str(name): concept for name, concept in taxonomy.qnameConcepts.items()
+            }
 
-        roles = [
-            LinkRole.from_list(role, concept_dict) for role in view.jsonObject["roles"]
-        ]
+            roles = [
+                LinkRole.from_list(role, concept_dict)
+                for role in view.jsonObject["roles"]
+            ]
 
         return cls(roles=roles)
 

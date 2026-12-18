@@ -21,6 +21,8 @@ __all__ = [
     "LoadedTaxonomy",
     "TaxonomyLoadError",
     "load_validated_taxonomy",
+    "load_validated_taxonomy_from_archive",
+    "parent_child_view",
 ]
 
 
@@ -329,6 +331,18 @@ def load_validated_taxonomy(
     return LoadedTaxonomy(cntlr, taxonomy)
 
 
+def parent_child_view(taxonomy: ModelXbrl.ModelXbrl) -> ViewRelationshipSet:
+    """Build the parent-child relationship view of a loaded taxonomy.
+
+    Args:
+        taxonomy: A taxonomy loaded by Arelle, e.g. from
+            :func:`load_validated_taxonomy`. It must still be open.
+    """
+    view = ViewRelationshipSet(taxonomy, "taxonomy.json", "roles", None, None, None)
+    view.view(XbrlConst.parentChild, None, None, None)
+    return view
+
+
 def _taxonomy_view(
     taxonomy_source: str | FileSource.FileSource, max_retries: int = 4
 ) -> tuple[ModelXbrl.ModelXbrl, ViewRelationshipSet]:
@@ -344,14 +358,12 @@ def _taxonomy_view(
         max_retries: Maximum number of load attempts.
     """
     loaded = load_validated_taxonomy(taxonomy_source, max_retries=max_retries)
-    taxonomy = loaded.model
     try:
-        view = ViewRelationshipSet(taxonomy, "taxonomy.json", "roles", None, None, None)
-        view.view(XbrlConst.parentChild, None, None, None)
+        view = parent_child_view(loaded.model)
     except BaseException:
         loaded.close()
         raise
-    return taxonomy, view
+    return loaded.model, view
 
 
 def load_taxonomy(
@@ -367,19 +379,44 @@ def load_taxonomy(
     return _taxonomy_view(source)
 
 
+def _archive_source(
+    taxonomy_archive: BinaryIO, entry_point: str | Path
+) -> FileSource.FileSource:
+    """Open an in-memory taxonomy archive as an Arelle ``FileSource``."""
+    return FileSource.openFileSource(str(entry_point), sourceZipStream=taxonomy_archive)
+
+
+def load_validated_taxonomy_from_archive(
+    taxonomy_archive: BinaryIO, entry_point: str | Path, max_retries: int = 4
+) -> LoadedTaxonomy:
+    """Load and validate an XBRL taxonomy from a zipfile archive.
+
+    See :func:`load_validated_taxonomy`. The caller owns the returned taxonomy, and
+    should close it.
+
+    Args:
+        taxonomy_archive: In memory taxonomy archive.
+        entry_point: Relative path to taxonomy entry point within archive.
+        max_retries: Maximum number of load attempts.
+    """
+    return load_validated_taxonomy(
+        _archive_source(taxonomy_archive, entry_point), max_retries=max_retries
+    )
+
+
 def load_taxonomy_from_archive(
     taxonomy_archive: BinaryIO, entry_point: str | Path
 ) -> tuple[ModelXbrl.ModelXbrl, ViewRelationshipSet]:
-    """Load an XBRL taxonomy from a zipfile archive.
+    """Load an XBRL taxonomy from a zipfile archive, and parse relationships.
+
+    The taxonomy is left open. Prefer :func:`load_validated_taxonomy_from_archive`
+    and :func:`parent_child_view`, which let you close it when you're done.
 
     Args:
         taxonomy_archive: In memory taxonomy archive.
         entry_point: Relative path to taxonomy entry point within archive.
     """
-    file_source = FileSource.openFileSource(
-        str(entry_point), sourceZipStream=taxonomy_archive
-    )
-    return _taxonomy_view(file_source)
+    return _taxonomy_view(_archive_source(taxonomy_archive, entry_point))
 
 
 class References(BaseModel):

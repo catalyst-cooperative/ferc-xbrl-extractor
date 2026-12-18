@@ -15,8 +15,9 @@ New Features
   loads a taxonomy with the same completeness checks and retries as the extractor, and
   returns a :class:`ferc_xbrl_extractor.arelle_interface.LoadedTaxonomy` that closes
   its Arelle model and controller. This lets other tools, like the PUDL archiver, share
-  this code rather than copy it. Failed loads now also close their controller. See
-  PR :pr:`484`.
+  this code rather than copy it. Failed loads now close their controller, and
+  ``Taxonomy.from_source()`` closes its Arelle model and controller instead of leaving
+  them open for every taxonomy version it reads. See PR :pr:`484`.
 
 .. _release-v1-12-0:
 
