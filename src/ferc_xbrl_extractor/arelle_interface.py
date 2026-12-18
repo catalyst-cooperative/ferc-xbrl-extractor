@@ -175,12 +175,9 @@ class LoadedTaxonomy:
     Use as a context manager so that the model and the controller are both closed once
     you're done with the taxonomy. Closing also removes the controller's log handlers,
     which otherwise pile up on Arelle's global logger. Entering the context manager
-    returns the Arelle ``ModelXbrl``.
-
-    Attributes:
-        cntlr: The Arelle controller that loaded the taxonomy.
-        model: The loaded taxonomy, which Arelle guarantees nothing about except that
-            :func:`load_validated_taxonomy` found every one of its documents readable.
+    returns the Arelle ``ModelXbrl``, which is also available as ``model``. Every one
+    of its documents was found readable by :func:`load_validated_taxonomy`. The Arelle
+    controller that loaded it is ``cntlr``.
     """
 
     def __init__(self, cntlr: Cntlr.Cntlr, model: ModelXbrl.ModelXbrl) -> None:
