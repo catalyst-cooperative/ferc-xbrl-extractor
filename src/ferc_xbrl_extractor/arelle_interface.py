@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import shutil
 import tempfile
 import time
@@ -58,6 +59,12 @@ _UNREADABLE_CODES = frozenset(
 
 # How many unreadable documents or messages a TaxonomyLoadError lists before summarizing
 MAX_ERROR_DETAILS = 10
+
+# Signs in Arelle's messages that a server refused the request rather than the document
+# being absent: an HTTP 403, or the page FERC's firewall or Cloudflare serves instead.
+_REFUSED_DOWNLOAD = re.compile(
+    r"\b403\b|forbidden|just a moment|request rejected|cf-mitigated", re.IGNORECASE
+)
 
 
 class _LogCollector(logging.Handler):
@@ -122,6 +129,12 @@ def _check_complete(
     message += details[:MAX_ERROR_DETAILS]
     if len(details) > MAX_ERROR_DETAILS:
         message.append(f"... and {len(details) - MAX_ERROR_DETAILS} more lines")
+    if any(_REFUSED_DOWNLOAD.search(record.getMessage()) for record in records):
+        message.append(
+            "Some downloads were refused (HTTP 403 or a firewall page). The server may "
+            "be blocking automated requests from this address, rather than the "
+            "documents being missing. Try again later, or from a different network."
+        )
     # Arelle keeps empty or broken downloads, and doesn't always say which one failed
     message.append(
         "If this persists, a cached download may be corrupt. Delete the cache "

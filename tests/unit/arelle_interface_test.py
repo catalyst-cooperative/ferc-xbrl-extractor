@@ -146,6 +146,30 @@ def test_check_complete_error_message(mocker):
     assert message.endswith("try again: /path/to/cache")
 
 
+@pytest.mark.parametrize(
+    "text,hinted",
+    [
+        ("HTTP Error 403: Forbidden for https://ecollection.ferc.gov/x.xsd", True),
+        ("Just a moment...", True),
+        ("[Errno 2] No such file: /x.xsd", False),
+        ("Loaded 4030 documents", False),
+    ],
+)
+def test_check_complete_says_when_downloads_were_refused(mocker, text, hinted):
+    """A server refusing requests is named, since it looks like missing documents."""
+    record = logging.LogRecord("arelle", logging.ERROR, "", 0, text, (), None)
+    taxonomy = mocker.MagicMock(
+        urlUnloadableDocs={"https://ecollection.ferc.gov/x.xsd": True},
+        urlDocs={},
+        errors=[],
+    )
+
+    with pytest.raises(arelle_interface.TaxonomyLoadError) as error:
+        arelle_interface._check_complete(taxonomy, [record], "/cache")
+
+    assert ("blocking automated requests" in str(error.value)) is hinted
+
+
 @pytest.fixture
 def mocked_load(mocker):
     """Replace everything which _taxonomy_view() does with Arelle, except retrying.

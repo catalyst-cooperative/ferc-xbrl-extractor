@@ -23,6 +23,9 @@ New Features
   ``load_validated_taxonomy()`` also takes a ``user_agent`` for Arelle's downloads.
   A new integration test loads every taxonomy bundled as test data, so a taxonomy
   archived with firewall error pages in place of documents can't slip back in.
+  When Arelle's messages show that downloads were refused (HTTP 403, or a Cloudflare
+  or firewall page), the load error now says the server may be blocking automated
+  requests, rather than leaving that to be inferred from missing documents.
   See PR :pr:`484`.
 
 .. _release-v1-12-0:
