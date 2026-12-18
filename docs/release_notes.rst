@@ -2,6 +2,32 @@
 Release Notes
 =======================================================================================
 
+.. _release-v1-12-1:
+
+---------------------------------------------------------------------------------------
+1.12.1 (Unreleased)
+---------------------------------------------------------------------------------------
+
+New Features
+^^^^^^^^^^^^
+
+* Added :func:`ferc_xbrl_extractor.arelle_interface.load_validated_taxonomy`, which
+  loads a taxonomy with the same completeness checks and retries as the extractor, and
+  returns a :class:`ferc_xbrl_extractor.arelle_interface.LoadedTaxonomy` that closes
+  its Arelle model and controller. This lets other tools, like the PUDL archiver, share
+  this code rather than copy it. Failed loads now close their controller, and
+  ``Taxonomy.from_source()`` closes its Arelle model and controller instead of leaving
+  them open for every taxonomy version it reads. The minimum Arelle version is now
+  2.39, the first release with the ``arelle.ModelDocumentType`` module that the
+  taxonomy checks import; the previous minimum of 2.32 couldn't import this package.
+  ``load_validated_taxonomy()`` also takes a ``user_agent`` for Arelle's downloads.
+  A new integration test loads every taxonomy bundled as test data, so a taxonomy
+  archived with firewall error pages in place of documents can't slip back in.
+  When Arelle's messages show that downloads were refused (HTTP 403, or a Cloudflare
+  or firewall page), the load error now says the server may be blocking automated
+  requests, rather than leaving that to be inferred from missing documents.
+  See PR :pr:`484`.
+
 .. _release-v1-12-0:
 
 ---------------------------------------------------------------------------------------

@@ -10,6 +10,7 @@ import pandas as pd
 import pytest
 from frictionless import Package
 
+from ferc_xbrl_extractor import arelle_interface
 from ferc_xbrl_extractor.datapackage import (
     DURATION_COLUMNS,
     INSTANT_COLUMNS,
@@ -176,3 +177,21 @@ def test_construct_dataframe(table_schema, period, df, in_memory_filing):
     )
     expected_df = expected_df.astype({"publication_time": "string"})
     pd.testing.assert_frame_equal(expected_df, constructed_df)
+
+
+def test_taxonomy_from_source_closes_arelle_objects(tmp_path, data_dir, mocker):
+    """Taxonomy.from_source() closes its Arelle model and controller when done."""
+    model_close = mocker.spy(arelle_interface.ModelXbrl.ModelXbrl, "close")
+    cntlr_close = mocker.spy(arelle_interface.Cntlr.Cntlr, "close")
+    version = "form-1-2022-01-01.zip"
+    with zipfile.ZipFile(data_dir / "ferc1-xbrl-taxonomies.zip") as archive:
+        taxonomy_zip_path = tmp_path / version
+        taxonomy_zip_path.write_bytes(archive.read(version))
+
+    Taxonomy.from_source(
+        taxonomy_zip_path,
+        entry_point=Path("taxonomy/form1/2022-01-01/form/form1/form-1_2022-01-01.xsd"),
+    )
+
+    model_close.assert_called_once()
+    cntlr_close.assert_called_once()

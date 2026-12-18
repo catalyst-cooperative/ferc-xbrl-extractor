@@ -1,7 +1,9 @@
 """Test the internal Arelle interface helpers."""
 
 import io
+import logging
 import zipfile
+from typing import Any
 
 import pytest
 
@@ -144,6 +146,30 @@ def test_check_complete_error_message(mocker):
     assert message.endswith("try again: /path/to/cache")
 
 
+@pytest.mark.parametrize(
+    "text,hinted",
+    [
+        ("HTTP Error 403: Forbidden for https://ecollection.ferc.gov/x.xsd", True),
+        ("Just a moment...", True),
+        ("[Errno 2] No such file: /x.xsd", False),
+        ("Loaded 4030 documents", False),
+    ],
+)
+def test_check_complete_says_when_downloads_were_refused(mocker, text, hinted):
+    """A server refusing requests is named, since it looks like missing documents."""
+    record = logging.LogRecord("arelle", logging.ERROR, "", 0, text, (), None)
+    taxonomy = mocker.MagicMock(
+        urlUnloadableDocs={"https://ecollection.ferc.gov/x.xsd": True},
+        urlDocs={},
+        errors=[],
+    )
+
+    with pytest.raises(arelle_interface.TaxonomyLoadError) as error:
+        arelle_interface._check_complete(taxonomy, [record], "/cache")
+
+    assert ("blocking automated requests" in str(error.value)) is hinted
+
+
 @pytest.fixture
 def mocked_load(mocker):
     """Replace everything which _taxonomy_view() does with Arelle, except retrying.
@@ -180,6 +206,27 @@ def test_taxonomy_view_retries_unreadable_downloads(mocked_load):
     assert [call.args[0] for call in sleep.call_args_list] == [2, 4]
     closed = [call.args[0].close.called for call in check.call_args_list]
     assert closed == [True, True, False]
+
+
+def test_retry_messages_are_not_sent_to_arelles_logger(mocked_load, caplog):
+    """Arelle's logger formats every record with a ``messageCode`` that ours lack.
+
+    Messages sent there fail with "Formatting field not found in record: 'messageCode'",
+    so ours go to this package's own logger.
+    """
+    _, check, _ = mocked_load
+    check.side_effect = [_rejected(), None]
+
+    with caplog.at_level(logging.DEBUG, logger="catalystcoop"):
+        arelle_interface._taxonomy_view("https://example.com/a.xsd")
+
+    mocked_cntlr_class: Any = arelle_interface.Cntlr.Cntlr  # mocked by the fixture
+    arelle_logger = mocked_cntlr_class.return_value.logger
+    arelle_logger.debug.assert_not_called()
+    arelle_logger.warning.assert_not_called()
+    messages = [record.getMessage() for record in caplog.records]
+    assert any(message.startswith("Try #0") for message in messages)
+    assert any("Failed try #0" in message for message in messages)
 
 
 def test_taxonomy_view_gives_up_on_unreadable_downloads(mocked_load):
@@ -288,3 +335,83 @@ def test_seed_web_cache_removes_temp_file_on_failure(tmp_path, mocker):
         arelle_interface._seed_web_cache(str(builtin), str(cache))
 
     assert not list(cache.iterdir())
+
+
+def test_load_validated_taxonomy_closes_model_and_controller(
+    offline_cntlr, tmp_path, mocker
+):
+    """The loaded taxonomy is a context manager which closes model and controller."""
+    path = tmp_path / "entry.xsd"
+    path.write_text(
+        '<schema xmlns="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:a"/>'
+    )
+    model_close = mocker.spy(arelle_interface.ModelXbrl.ModelXbrl, "close")
+    cntlr_close = mocker.spy(offline_cntlr, "close")
+
+    with arelle_interface.load_validated_taxonomy(str(path)) as taxonomy:
+        assert any(url.endswith("entry.xsd") for url in taxonomy.urlDocs)
+        assert not model_close.called
+        assert not cntlr_close.called
+
+    model_close.assert_called_once()
+    cntlr_close.assert_called_once()
+
+
+def test_load_validated_taxonomy_cleans_up_after_failure(
+    offline_cntlr, tmp_path, mocker
+):
+    """A failed load closes the controller and removes its log handler."""
+    cntlr_close = mocker.spy(offline_cntlr, "close")
+    arelle_logger = logging.getLogger("arelle")
+
+    for _ in range(3):
+        with pytest.raises(arelle_interface.TaxonomyLoadError):
+            arelle_interface.load_validated_taxonomy(
+                _write_schema(tmp_path, "https://example.com/missing.xsd"),
+                max_retries=1,
+            )
+
+    assert cntlr_close.call_count == 3
+    assert not any(
+        isinstance(handler, arelle_interface._LogCollector)
+        for handler in arelle_logger.handlers
+    )
+
+
+def test_taxonomy_view_closes_taxonomy_if_building_the_view_fails(mocked_load, mocker):
+    """If the relationship view can't be built, nothing is left open."""
+    mocker.patch.object(
+        arelle_interface, "ViewRelationshipSet", side_effect=RuntimeError("boom")
+    )
+    close = mocker.spy(arelle_interface.LoadedTaxonomy, "close")
+
+    with pytest.raises(RuntimeError, match="boom"):
+        arelle_interface._taxonomy_view("https://example.com/a.xsd")
+
+    close.assert_called_once()
+
+
+def test_load_validated_taxonomy_sets_the_user_agent(offline_cntlr, tmp_path):
+    """Arelle downloads documents with the user agent we give it."""
+    path = tmp_path / "entry.xsd"
+    path.write_text(
+        '<schema xmlns="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:a"/>'
+    )
+    agent = "my-tool/1.0 (+https://example.com; me@example.com)"
+
+    with arelle_interface.load_validated_taxonomy(str(path), user_agent=agent):
+        assert offline_cntlr.webCache.httpUserAgent == agent
+
+
+def test_load_validated_taxonomy_keeps_arelles_default_user_agent(
+    offline_cntlr, tmp_path
+):
+    """Without a user agent, Arelle's own default is left alone."""
+    default = offline_cntlr.webCache.httpUserAgent
+    path = tmp_path / "entry.xsd"
+    path.write_text(
+        '<schema xmlns="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:a"/>'
+    )
+
+    with arelle_interface.load_validated_taxonomy(str(path)):
+        assert offline_cntlr.webCache.httpUserAgent == default
