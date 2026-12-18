@@ -17,6 +17,10 @@ from arelle.ModelDtsObject import ModelConcept
 from arelle.ViewFileRelationshipSet import ViewRelationshipSet
 from pydantic import BaseModel
 
+from ferc_xbrl_extractor.helpers import get_logger
+
+logger = get_logger(__name__)
+
 __all__ = [
     "LoadedTaxonomy",
     "TaxonomyLoadError",
@@ -285,10 +289,10 @@ def load_validated_taxonomy(
     # Arelle types `logger` as `Logger | None` since it's unset until `startLogging()`
     # runs -- which we just did, so it's populated from here on.
     assert cntlr.logger is not None
-    logger = cntlr.logger
+    arelle_logger = cntlr.logger
     # Keep the messages from this load, for reporting which documents were unreadable
     log_collector = _LogCollector()
-    logger.addHandler(log_collector)
+    arelle_logger.addHandler(log_collector)
     taxonomy: ModelXbrl.ModelXbrl | None = None
     try:
         _seed_web_cache(cntlr.webCache.builtInCacheDir, cntlr.webCache.cacheDir)
@@ -339,7 +343,7 @@ def load_validated_taxonomy(
         raise
     finally:
         # The "arelle" logger is global, so handlers pile up unless removed.
-        logger.removeHandler(log_collector)
+        arelle_logger.removeHandler(log_collector)
     return LoadedTaxonomy(cntlr, taxonomy)
 
 

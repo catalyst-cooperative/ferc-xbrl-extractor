@@ -3,6 +3,7 @@
 import io
 import logging
 import zipfile
+from typing import Any
 
 import pytest
 
@@ -181,6 +182,27 @@ def test_taxonomy_view_retries_unreadable_downloads(mocked_load):
     assert [call.args[0] for call in sleep.call_args_list] == [2, 4]
     closed = [call.args[0].close.called for call in check.call_args_list]
     assert closed == [True, True, False]
+
+
+def test_retry_messages_are_not_sent_to_arelles_logger(mocked_load, caplog):
+    """Arelle's logger formats every record with a ``messageCode`` that ours lack.
+
+    Messages sent there fail with "Formatting field not found in record: 'messageCode'",
+    so ours go to this package's own logger.
+    """
+    _, check, _ = mocked_load
+    check.side_effect = [_rejected(), None]
+
+    with caplog.at_level(logging.DEBUG, logger="catalystcoop"):
+        arelle_interface._taxonomy_view("https://example.com/a.xsd")
+
+    mocked_cntlr_class: Any = arelle_interface.Cntlr.Cntlr  # mocked by the fixture
+    arelle_logger = mocked_cntlr_class.return_value.logger
+    arelle_logger.debug.assert_not_called()
+    arelle_logger.warning.assert_not_called()
+    messages = [record.getMessage() for record in caplog.records]
+    assert any(message.startswith("Try #0") for message in messages)
+    assert any("Failed try #0" in message for message in messages)
 
 
 def test_taxonomy_view_gives_up_on_unreadable_downloads(mocked_load):
