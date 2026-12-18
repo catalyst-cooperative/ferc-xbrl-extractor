@@ -21,6 +21,8 @@ New Features
   2.39, the first release with the ``arelle.ModelDocumentType`` module that the
   taxonomy checks import; the previous minimum of 2.32 couldn't import this package.
   ``load_validated_taxonomy()`` also takes a ``user_agent`` for Arelle's downloads.
+  A new integration test loads every taxonomy bundled as test data, so a taxonomy
+  archived with firewall error pages in place of documents can't slip back in.
   See PR :pr:`484`.
 
 .. _release-v1-12-0:
